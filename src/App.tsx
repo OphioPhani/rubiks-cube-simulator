@@ -4,7 +4,7 @@ import { Header } from './components/Header';
 import { RubikCube, type RubikCubeHandle } from './components/RubikCube';
 import { CodecFooter } from './components/codec/CodecFooter';
 import { CRTNoiseOverlay, ScanlineOverlay } from './components/codec/Overlays';
-import { TacticalRadarBackdrop } from './components/codec/primitives';
+import { OrientationHud } from './components/codec/OrientationHud';
 import { createSolvedCubeState, isSolved } from './lib/cubeState';
 import type { CubieState, Position } from './lib/cubeState';
 import {
@@ -320,7 +320,7 @@ export default function App() {
           </header>
 
           <div className="relative flex-1 min-h-0">
-            <TacticalRadarBackdrop active={isRadarActive} />
+            <OrientationHud active={isRadarActive} />
             <div className="relative z-10 h-full w-full">
               <RubikCube
                 ref={rubikRef}

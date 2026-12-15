@@ -10,9 +10,14 @@ import {
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
+import { Euler, Quaternion, Vector3 } from 'three';
 import type { CubieState, Move } from '../lib/cubeState';
 import { createSolvedCubeState } from '../lib/cubeState';
 import { MoveQueue } from '../lib/moveQueue';
+import {
+  updateCubeOrientation,
+  type CubeOrientationSnapshot,
+} from '../lib/orientationStore';
 import {
   ANIMATION_CONFIG,
   createRotationController,
@@ -64,6 +69,26 @@ interface CubeSceneProps {
   onControllerFinished: () => void;
 }
 
+const RAD2DEG = 180 / Math.PI;
+
+const orientationScratch = {
+  invQuat: new Quaternion(),
+  euler: new Euler(0, 0, 0, 'XYZ'),
+  vecX: new Vector3(),
+  vecY: new Vector3(),
+  vecZ: new Vector3(),
+  snapshot: {
+    xDeg: 0,
+    yDeg: 0,
+    zDeg: 0,
+    azimuthDeg: 0,
+    elevationDeg: 0,
+    axisX: { x: 1, y: 0, z: 0 },
+    axisY: { x: 0, y: 1, z: 0 },
+    axisZ: { x: 0, y: 0, z: 1 },
+  } satisfies CubeOrientationSnapshot,
+};
+
 function CubeScene({
   cubies,
   controllerRef,
@@ -71,7 +96,35 @@ function CubeScene({
   dynamicSpeedRef,
   onControllerFinished,
 }: CubeSceneProps) {
-  useFrame((_state, delta) => {
+  useFrame((state, delta) => {
+    // Publish live camera-relative cube orientation without React re-renders
+    const { invQuat, euler, vecX, vecY, vecZ, snapshot } = orientationScratch;
+    invQuat.copy(state.camera.quaternion).invert();
+    euler.setFromQuaternion(invQuat, 'XYZ');
+
+    const camPos = state.camera.position;
+    const dist = Math.hypot(camPos.x, camPos.y, camPos.z) || 1;
+    snapshot.xDeg = euler.x * RAD2DEG;
+    snapshot.yDeg = euler.y * RAD2DEG;
+    snapshot.zDeg = euler.z * RAD2DEG;
+    snapshot.azimuthDeg = Math.atan2(camPos.x, camPos.z) * RAD2DEG;
+    snapshot.elevationDeg =
+      Math.asin(Math.max(-1, Math.min(1, camPos.y / dist))) * RAD2DEG;
+
+    vecX.set(1, 0, 0).applyQuaternion(invQuat);
+    vecY.set(0, 1, 0).applyQuaternion(invQuat);
+    vecZ.set(0, 0, 1).applyQuaternion(invQuat);
+    snapshot.axisX.x = vecX.x;
+    snapshot.axisX.y = vecX.y;
+    snapshot.axisX.z = vecX.z;
+    snapshot.axisY.x = vecY.x;
+    snapshot.axisY.y = vecY.y;
+    snapshot.axisY.z = vecY.z;
+    snapshot.axisZ.x = vecZ.x;
+    snapshot.axisZ.y = vecZ.y;
+    snapshot.axisZ.z = vecZ.z;
+    updateCubeOrientation(snapshot);
+
     const controller = controllerRef.current;
     if (!controller || controller.isDone) {
       return;
