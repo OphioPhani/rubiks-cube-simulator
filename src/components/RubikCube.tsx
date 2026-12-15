@@ -113,14 +113,6 @@ function CubeScene({
         maxDistance={14}
         enablePan={false}
       />
-      <mesh
-        position={[0, -2.15, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-      >
-        <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color={0x030c06} roughness={0.94} metalness={0} />
-      </mesh>
       {cubies.map((cubie) => (
         <CubieComponent key={cubie.id} cubie={cubie} />
       ))}
