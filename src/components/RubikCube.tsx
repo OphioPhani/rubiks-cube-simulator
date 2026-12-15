@@ -147,16 +147,17 @@ function CubeScene({
 
   return (
     <>
-      <ambientLight intensity={0.6} />
+      <ambientLight intensity={0.75} />
+      <hemisphereLight args={['#ffffff', '#e2e8f0', 0.45]} />
       <directionalLight
         position={[6, 10, 8]}
-        intensity={1.35}
+        intensity={1.15}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
       />
-      <pointLight position={[-6, 3, -5]} intensity={0.6} />
-      <pointLight position={[0, -5, 4]} intensity={0.3} />
+      <directionalLight position={[-7, -4, -6]} intensity={0.85} />
+      <directionalLight position={[-6, 6, 4]} intensity={0.4} />
       <OrbitControls
         makeDefault
         target={[0, 0, 0]}

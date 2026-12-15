@@ -21,8 +21,8 @@ export const FACE_COLORS: Record<Face, string> = {
   D: '#ffd500',
   F: '#009b48',
   B: '#0051ba',
-  R: '#c41e3a',
-  L: '#ff5800',
+  R: '#d91e2a',
+  L: '#ff8a00',
 };
 
 export const FACE_NORMALS: Record<Face, [number, number, number]> = {
