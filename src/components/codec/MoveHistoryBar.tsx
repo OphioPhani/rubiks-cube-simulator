@@ -6,6 +6,7 @@ interface MoveHistoryBarProps {
   moves: readonly Move[];
   completedMoves: number;
   status: CubeAppStatus;
+  activeSegmentIndex?: number | null;
   onSelectMove: (targetCompletedCount: number) => void;
 }
 
@@ -13,6 +14,7 @@ export function MoveHistoryBar({
   moves,
   completedMoves,
   status,
+  activeSegmentIndex = null,
   onSelectMove,
 }: MoveHistoryBarProps) {
   const total = moves.length;
@@ -22,12 +24,13 @@ export function MoveHistoryBar({
 
   return (
     <TacticalPanel
-      title="MOVE HISTORY // SEQUENCE NAV"
+      title="MOVE HISTORY"
       meta={
         total > 0
-          ? `${completedMoves}/${total} · CLICK SEGMENT TO JUMP`
+          ? `${completedMoves}/${total} · SELECT MOVE`
           : 'STANDBY // NO SEQUENCE'
       }
+      className="min-w-0"
       deep
     >
       {total === 0 ? (
@@ -66,7 +69,7 @@ export function MoveHistoryBar({
               data-testid="move-history-reset"
               title="Jump to initial scrambled state (0 moves applied)"
               aria-label="Jump to initial scrambled state (0 moves)"
-              className={`codec-btn px-2 py-0.5 text-[10px] ${
+              className={`codec-btn shrink-0 whitespace-nowrap select-none px-2 py-0.5 text-[10px] ${
                 completedMoves === 0
                   ? 'border-codec-bright bg-codec-green/20 text-codec-bright'
                   : ''
@@ -91,7 +94,10 @@ export function MoveHistoryBar({
               {moves.map((move, i) => {
                 const notation = moveToNotation(move);
                 const isCompleted = i < completedMoves;
-                const isActive = isPlaying && i === completedMoves;
+                const isActive =
+                  activeSegmentIndex !== null
+                    ? i === activeSegmentIndex
+                    : isPlaying && i === completedMoves;
                 const segmentState = isActive
                   ? 'active'
                   : isCompleted
@@ -117,7 +123,7 @@ export function MoveHistoryBar({
                     data-state={segmentState}
                     aria-label={`Move ${i + 1} of ${total}: ${notation}`}
                     title={`Jump to move ${i + 1}/${total}: ${notation}`}
-                    className={`flex flex-col items-center justify-center border px-1 py-1 leading-none transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-codec-bright ${styleClass}`}
+                    className={`flex select-none flex-col items-center justify-center border px-1 py-1 leading-none transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-codec-bright ${styleClass}`}
                   >
                     <span className="text-[11px] tracking-[0.06em]">{notation}</span>
                     <span

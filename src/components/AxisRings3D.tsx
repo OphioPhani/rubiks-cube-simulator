@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BufferAttribute,
@@ -89,6 +89,8 @@ interface AxisRingBundle {
   tickMat: LineBasicMaterial;
   stemMat: LineBasicMaterial;
   tipGeo: SphereGeometry;
+  isDisposed: () => boolean;
+  refreshTextures: () => void;
   dispose: () => void;
 }
 
@@ -360,6 +362,8 @@ function createAxisRingBundle(): AxisRingBundle {
     rings.push(ring);
   }
 
+  let disposed = false;
+
   return {
     rings,
     originGeo,
@@ -367,7 +371,15 @@ function createAxisRingBundle(): AxisRingBundle {
     tickMat,
     stemMat,
     tipGeo,
+    isDisposed: () => disposed,
+    refreshTextures: () => {
+      for (const ring of rings) {
+        ring.labelTexture.needsUpdate = true;
+      }
+    },
     dispose: () => {
+      if (disposed) return;
+      disposed = true;
       for (const item of disposables) {
         item.dispose();
       }
@@ -375,14 +387,32 @@ function createAxisRingBundle(): AxisRingBundle {
   };
 }
 
-export const AxisRings3D = memo(function AxisRings3D() {
+export const AxisRings3D = memo(function AxisRings3D({
+  restoreVersion = 0,
+}: {
+  restoreVersion?: number;
+}) {
   const bundle = useMemo(() => createAxisRingBundle(), []);
+  const disposeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    if (disposeTimerRef.current !== null) {
+      clearTimeout(disposeTimerRef.current);
+      disposeTimerRef.current = null;
+    }
     return () => {
-      bundle.dispose();
+      disposeTimerRef.current = setTimeout(() => {
+        disposeTimerRef.current = null;
+        bundle.dispose();
+      }, 0);
     };
   }, [bundle]);
+
+  useEffect(() => {
+    if (restoreVersion > 0) {
+      bundle.refreshTextures();
+    }
+  }, [bundle, restoreVersion]);
 
   useFrame(() => {
     const snap = getCubeOrientation();

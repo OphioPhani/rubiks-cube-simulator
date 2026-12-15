@@ -1,10 +1,12 @@
-import { memo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { BoxGeometry, MeshStandardMaterial, Object3D } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Cubie as CubieType, CubieSticker } from '../lib/cube';
 import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE, STICKER_THICKNESS } from '../lib/cube';
-import { cubieTransforms } from '../lib/transformStore';
+import {
+  registerCubieVisual,
+  unregisterCubieVisual,
+} from '../lib/transformStore';
 
 interface CubieProps {
   cubie: CubieType;
@@ -45,22 +47,17 @@ const STICKER_OFFSET = CUBIE_SIZE / 2 + 0.005;
 
 export const Cubie = memo(function Cubie({ cubie }: CubieProps) {
   const groupRef = useRef<Object3D>(null);
+  const stickerMeshesRef = useRef<Map<string, Object3D>>(new Map());
 
-  useFrame(() => {
-    const transform = cubieTransforms.get(cubie.id);
+  useLayoutEffect(() => {
     const group = groupRef.current;
-    if (!transform || !group) return;
-    group.position.set(
-      transform.position[0],
-      transform.position[1],
-      transform.position[2]
-    );
-    group.rotation.set(
-      transform.rotation[0],
-      transform.rotation[1],
-      transform.rotation[2]
-    );
-  });
+    if (!group) return;
+    const stickers = stickerMeshesRef.current;
+    registerCubieVisual(cubie.id, group, stickers);
+    return () => {
+      unregisterCubieVisual(cubie.id, group);
+    };
+  }, [cubie.id]);
 
   return (
     <group ref={groupRef} position={cubie.position} castShadow receiveShadow>
@@ -73,6 +70,13 @@ export const Cubie = memo(function Cubie({ cubie }: CubieProps) {
       {cubie.stickers.map((sticker: CubieSticker) => (
         <mesh
           key={sticker.color}
+          ref={(mesh) => {
+            if (mesh) {
+              stickerMeshesRef.current.set(sticker.color, mesh);
+            } else {
+              stickerMeshesRef.current.delete(sticker.color);
+            }
+          }}
           geometry={stickerGeometry}
           material={getStickerMaterial(sticker.color)}
           position={[

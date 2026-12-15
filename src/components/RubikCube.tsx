@@ -1,4 +1,5 @@
 import {
+  Component,
   forwardRef,
   memo,
   useCallback,
@@ -6,7 +7,10 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ComponentProps,
   type ComponentRef,
+  type ErrorInfo,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
@@ -26,9 +30,18 @@ import {
   type AnimationController,
 } from '../lib/rotationEngine';
 import { getMoveDurationForSpeed } from '../lib/speedControl';
-import { cubieTransforms, syncTransforms } from '../lib/transformStore';
+import {
+  applyAllCubieVisuals,
+  cubieTransforms,
+  syncTransforms,
+} from '../lib/transformStore';
+import {
+  createResilientWebGLRenderer,
+  detectWebGLSupport,
+} from '../lib/webglSupport';
 import { AxisRings3D } from './AxisRings3D';
 import { Cubie as CubieComponent } from './Cubie';
+import { FallbackCubeCanvas } from './FallbackCubeCanvas';
 
 export interface AnimateMoveOptions {
   duration?: number;
@@ -43,6 +56,20 @@ export interface AnimateMovesOptions {
 
 const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
 const DEFAULT_CAMERA_TARGET: [number, number, number] = [0, 0, 0];
+const CANVAS_CAMERA_CONFIG = {
+  position: DEFAULT_CAMERA_POSITION,
+  fov: 42,
+  near: 0.1,
+  far: 50,
+};
+
+type CanvasGLFactory = Extract<
+  NonNullable<ComponentProps<typeof Canvas>['gl']>,
+  (...args: never[]) => unknown
+>;
+
+const createCanvasRenderer: CanvasGLFactory = (defaultProps) =>
+  createResilientWebGLRenderer(defaultProps.canvas as HTMLCanvasElement);
 
 export interface RubikCubeHandle {
   animateMove: (
@@ -67,26 +94,62 @@ interface RubikCubeProps {
   onMoveComplete?: (result: CubieState[]) => void;
 }
 
+interface CameraResetState {
+  active: boolean;
+  elapsed: number;
+  duration: number;
+  startPos: Vector3;
+  startTarget: Vector3;
+  endPos: Vector3;
+  endTarget: Vector3;
+}
+
+function createCameraResetState(): CameraResetState {
+  return {
+    active: false,
+    elapsed: 0,
+    duration: 0.45,
+    startPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+    startTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+    endPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+    endTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+  };
+}
+
 interface CubeSceneProps {
   cubies: CubieState[];
   controllerRef: RefObject<AnimationController | null>;
   controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
+  cameraResetRef: RefObject<CameraResetState>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
+  restoreVersion: number;
   onControllerFinished: () => void;
 }
 
-const RAD2DEG = 180 / Math.PI;
+class WebGLErrorBoundary extends Component<
+  { onError: (error: Error) => void; children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
 
-const cameraResetState = {
-  active: false,
-  elapsed: 0,
-  duration: 0.45,
-  startPos: new Vector3(...DEFAULT_CAMERA_POSITION),
-  startTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
-  endPos: new Vector3(...DEFAULT_CAMERA_POSITION),
-  endTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
-};
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo): void {
+    this.props.onError(error);
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return null;
+    }
+    return this.props.children;
+  }
+}
+
+const RAD2DEG = 180 / Math.PI;
 
 const orientationScratch = {
   invQuat: new Quaternion(),
@@ -105,38 +168,45 @@ const orientationScratch = {
   } satisfies RawCubeOrientationInput,
 };
 
-function CubeScene({
+const CubeScene = memo(function CubeScene({
   cubies,
   controllerRef,
   controlsRef,
+  cameraResetRef,
   speedRef,
   dynamicSpeedRef,
+  restoreVersion,
   onControllerFinished,
 }: CubeSceneProps) {
+  const handleControlsStart = useCallback(() => {
+    cameraResetRef.current.active = false;
+  }, [cameraResetRef]);
+
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
+    const cameraReset = cameraResetRef.current;
 
-    if (cameraResetState.active) {
-      cameraResetState.elapsed += dt;
-      const t = Math.min(cameraResetState.elapsed / cameraResetState.duration, 1);
+    if (cameraReset.active) {
+      cameraReset.elapsed += dt;
+      const t = Math.min(cameraReset.elapsed / cameraReset.duration, 1);
       const eased = 1 - Math.pow(1 - t, 3);
       state.camera.position.lerpVectors(
-        cameraResetState.startPos,
-        cameraResetState.endPos,
+        cameraReset.startPos,
+        cameraReset.endPos,
         eased
       );
       if (controlsRef.current) {
         controlsRef.current.target.lerpVectors(
-          cameraResetState.startTarget,
-          cameraResetState.endTarget,
+          cameraReset.startTarget,
+          cameraReset.endTarget,
           eased
         );
         controlsRef.current.update();
       } else {
-        state.camera.lookAt(cameraResetState.endTarget);
+        state.camera.lookAt(cameraReset.endTarget);
       }
       if (t >= 1) {
-        cameraResetState.active = false;
+        cameraReset.active = false;
       }
     }
 
@@ -180,12 +250,13 @@ function CubeScene({
       ? controller.update(dt, { speed: speedRef.current })
       : controller.update(dt);
 
-    for (const [id, t] of controller.getTransforms()) {
-      cubieTransforms.set(id, t);
-    }
-
     if (finished) {
       onControllerFinished();
+    } else {
+      for (const [id, t] of controller.getTransforms()) {
+        cubieTransforms.set(id, t);
+      }
+      applyAllCubieVisuals();
     }
   });
 
@@ -206,9 +277,7 @@ function CubeScene({
         ref={controlsRef}
         makeDefault
         target={DEFAULT_CAMERA_TARGET}
-        onStart={() => {
-          cameraResetState.active = false;
-        }}
+        onStart={handleControlsStart}
         enableDamping
         dampingFactor={0.06}
         rotateSpeed={0.65}
@@ -220,18 +289,25 @@ function CubeScene({
         {cubies.map((cubie) => (
           <CubieComponent key={cubie.id} cubie={cubie} />
         ))}
-        <AxisRings3D />
+        <AxisRings3D restoreVersion={restoreVersion} />
       </group>
     </>
   );
-}
+});
 
 export const RubikCube = memo(
   forwardRef<RubikCubeHandle, RubikCubeProps>(function RubikCube(
     { cubies, speed, onMoveComplete },
     ref
   ) {
-    const [internalCubies, setInternalCubies] = useState<CubieState[]>(cubies);
+    const [staticCubies] = useState<CubieState[]>(() => cubies);
+    const [renderMode, setRenderMode] = useState<'webgl' | 'fallback'>(() =>
+      detectWebGLSupport() ? 'webgl' : 'fallback'
+    );
+    const [contextLost, setContextLost] = useState(false);
+    const [restoreVersion, setRestoreVersion] = useState(0);
+    const [canvasKey, setCanvasKey] = useState(0);
+
     const cubiesRef = useRef<CubieState[]>(cubies);
     const speedRef = useRef<number>(speed);
     const activeDynamicSpeedRef = useRef<boolean>(false);
@@ -240,6 +316,9 @@ export const RubikCube = memo(
     const controllerRef = useRef<AnimationController | null>(null);
     const cameraRef = useRef<Camera | null>(null);
     const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
+    const cameraResetRef = useRef<CameraResetState>(createCameraResetState());
+    const fallbackResetSignalRef = useRef(0);
+    const cleanupContextListenersRef = useRef<(() => void) | null>(null);
     const resolveMoveRef = useRef<((result: CubieState[] | null) => void) | null>(
       null
     );
@@ -282,32 +361,39 @@ export const RubikCube = memo(
 
     useEffect(() => {
       syncTransforms(cubiesRef.current);
+      const resetState = cameraResetRef.current;
       return () => {
-        cameraResetState.active = false;
+        resetState.active = false;
+        cleanupContextListenersRef.current?.();
+        cleanupContextListenersRef.current = null;
         cancel();
       };
     }, [cancel]);
 
     const resetCamera = useCallback(() => {
+      if (renderMode === 'fallback') {
+        fallbackResetSignalRef.current += 1;
+        return;
+      }
+      const resetState = cameraResetRef.current;
       if (cameraRef.current) {
-        cameraResetState.startPos.copy(cameraRef.current.position);
+        resetState.startPos.copy(cameraRef.current.position);
       } else {
-        cameraResetState.startPos.copy(cameraResetState.endPos);
+        resetState.startPos.copy(resetState.endPos);
       }
       if (controlsRef.current) {
-        cameraResetState.startTarget.copy(controlsRef.current.target);
+        resetState.startTarget.copy(controlsRef.current.target);
       } else {
-        cameraResetState.startTarget.copy(cameraResetState.endTarget);
+        resetState.startTarget.copy(resetState.endTarget);
       }
-      cameraResetState.elapsed = 0;
-      cameraResetState.active = true;
-    }, []);
+      resetState.elapsed = 0;
+      resetState.active = true;
+    }, [renderMode]);
 
     const setCubies = useCallback(
       (next: CubieState[]) => {
         cancel();
         cubiesRef.current = next;
-        setInternalCubies(next);
         syncTransforms(next);
       },
       [cancel]
@@ -321,7 +407,6 @@ export const RubikCube = memo(
       const result = controller.getResult();
       cubiesRef.current = result;
       syncTransforms(result);
-      setInternalCubies(result);
       controllerRef.current = null;
       activeDynamicSpeedRef.current = false;
       onMoveComplete?.(result);
@@ -478,29 +563,136 @@ export const RubikCube = memo(
       ]
     );
 
-    return (
-      <Canvas
-        camera={{ position: DEFAULT_CAMERA_POSITION, fov: 42, near: 0.1, far: 50 }}
-        onCreated={({ camera }) => {
-          cameraRef.current = camera;
-        }}
-        shadows
-        gl={{
-          antialias: true,
-          alpha: true,
-          powerPreference: 'high-performance',
-        }}
-        className="w-full h-full block touch-none"
-      >
-        <CubeScene
-          cubies={internalCubies}
+    const handleWebGLError = useCallback((_error: Error) => {
+      cleanupContextListenersRef.current?.();
+      cleanupContextListenersRef.current = null;
+      setContextLost(false);
+      setRenderMode('fallback');
+    }, []);
+
+    const handleReinitWebGL = useCallback(() => {
+      cleanupContextListenersRef.current?.();
+      cleanupContextListenersRef.current = null;
+      setContextLost(false);
+      if (detectWebGLSupport()) {
+        setRenderMode('webgl');
+        setCanvasKey((k) => k + 1);
+      } else {
+        setRenderMode('fallback');
+      }
+    }, []);
+
+    const handleCanvasCreated = useCallback(
+      ({
+        camera,
+        gl,
+        invalidate,
+      }: {
+        camera: Camera;
+        gl: { domElement: HTMLCanvasElement };
+        invalidate: () => void;
+      }) => {
+        cameraRef.current = camera;
+        syncTransforms(cubiesRef.current);
+
+        cleanupContextListenersRef.current?.();
+        const domElement = gl.domElement;
+        const onContextLost = (event: Event) => {
+          event.preventDefault();
+          setContextLost(true);
+        };
+        const onContextRestored = () => {
+          setContextLost(false);
+          syncTransforms(cubiesRef.current);
+          setRestoreVersion((v) => v + 1);
+          invalidate();
+        };
+        domElement.addEventListener('webglcontextlost', onContextLost);
+        domElement.addEventListener('webglcontextrestored', onContextRestored);
+        cleanupContextListenersRef.current = () => {
+          domElement.removeEventListener('webglcontextlost', onContextLost);
+          domElement.removeEventListener(
+            'webglcontextrestored',
+            onContextRestored
+          );
+        };
+      },
+      []
+    );
+
+    if (renderMode === 'fallback') {
+      return (
+        <FallbackCubeCanvas
+          cubiesRef={cubiesRef}
           controllerRef={controllerRef}
-          controlsRef={controlsRef}
           speedRef={speedRef}
           dynamicSpeedRef={activeDynamicSpeedRef}
+          resetSignalRef={fallbackResetSignalRef}
           onControllerFinished={commitMove}
         />
-      </Canvas>
+      );
+    }
+
+    return (
+      <div className="relative h-full w-full">
+        <WebGLErrorBoundary key={canvasKey} onError={handleWebGLError}>
+          <Canvas
+            key={canvasKey}
+            camera={CANVAS_CAMERA_CONFIG}
+            onCreated={handleCanvasCreated}
+            shadows
+            gl={createCanvasRenderer}
+            className="w-full h-full block touch-none"
+          >
+            <CubeScene
+              cubies={staticCubies}
+              controllerRef={controllerRef}
+              controlsRef={controlsRef}
+              cameraResetRef={cameraResetRef}
+              speedRef={speedRef}
+              dynamicSpeedRef={activeDynamicSpeedRef}
+              restoreVersion={restoreVersion}
+              onControllerFinished={commitMove}
+            />
+          </Canvas>
+        </WebGLErrorBoundary>
+
+        {contextLost && (
+          <div
+            data-testid="webgl-context-lost-banner"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="codec-panel max-w-sm border border-codec-amber/60 p-4 text-center">
+              <div className="text-xs font-bold tracking-[0.2em] text-codec-amber">
+                WEBGL CONTEXT LOST // AWAITING RESTORE
+              </div>
+              <p className="mt-1.5 text-[11px] tracking-[0.12em] text-codec-green/75">
+                GPU RENDER PIPELINE INTERRUPTED. REINITIALIZE WEBGL OR SWITCH TO
+                SOFTWARE-3D MODE.
+              </p>
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleReinitWebGL}
+                  className="codec-btn px-2.5 py-1 text-[10px]"
+                >
+                  REINIT WEBGL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextLost(false);
+                    setRenderMode('fallback');
+                  }}
+                  className="codec-btn codec-btn-solid px-2.5 py-1 text-[10px]"
+                >
+                  USE SW-3D
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     );
   })
 );

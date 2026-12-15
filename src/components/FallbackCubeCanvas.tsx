@@ -1,0 +1,815 @@
+import { useEffect, useRef, type RefObject } from 'react';
+import { Euler, PerspectiveCamera, Quaternion, Spherical, Vector3 } from 'three';
+import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE } from '../lib/cube';
+import type { CubieState } from '../lib/cubeState';
+import {
+  getCubeOrientation,
+  updateCubeOrientation,
+  type RawCubeOrientationInput,
+} from '../lib/orientationStore';
+import type { AnimationController } from '../lib/rotationEngine';
+import { cubieTransforms } from '../lib/transformStore';
+
+interface FallbackCubeCanvasProps {
+  cubiesRef: RefObject<CubieState[]>;
+  controllerRef: RefObject<AnimationController | null>;
+  speedRef: RefObject<number>;
+  dynamicSpeedRef: RefObject<boolean>;
+  resetSignalRef: RefObject<number>;
+  onControllerFinished: () => void;
+}
+
+const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
+const DEFAULT_CAMERA_TARGET: [number, number, number] = [0, 0, 0];
+const RAD2DEG = 180 / Math.PI;
+const DEG2RAD = Math.PI / 180;
+const MIN_DISTANCE = 5.0;
+const MAX_DISTANCE = 15.5;
+const MIN_PHI = 0.08;
+const MAX_PHI = Math.PI - 0.08;
+const ROTATE_SPEED = 0.65;
+
+const BOX_FACES: Array<{
+  normal: [number, number, number];
+  u: [number, number, number];
+  v: [number, number, number];
+}> = [
+  { normal: [0, 1, 0], u: [1, 0, 0], v: [0, 0, -1] },
+  { normal: [0, -1, 0], u: [1, 0, 0], v: [0, 0, 1] },
+  { normal: [0, 0, 1], u: [1, 0, 0], v: [0, 1, 0] },
+  { normal: [0, 0, -1], u: [-1, 0, 0], v: [0, 1, 0] },
+  { normal: [1, 0, 0], u: [0, 0, -1], v: [0, 1, 0] },
+  { normal: [-1, 0, 0], u: [0, 0, 1], v: [0, 1, 0] },
+];
+
+const RING_SPECS = [
+  {
+    axis: 'X' as const,
+    radius: 2.72,
+    rotation: [0, Math.PI / 2, 0] as const,
+    labelPos: [3.24, 0, 0] as const,
+    stemStart: [2.81, 0, 0] as const,
+    stemEnd: [3.08, 0, 0] as const,
+  },
+  {
+    axis: 'Y' as const,
+    radius: 2.82,
+    rotation: [-Math.PI / 2, 0, 0] as const,
+    labelPos: [0, 3.24, 0] as const,
+    stemStart: [0, 2.91, 0] as const,
+    stemEnd: [0, 3.08, 0] as const,
+  },
+  {
+    axis: 'Z' as const,
+    radius: 2.92,
+    rotation: [0, 0, 0] as const,
+    labelPos: [0, 0, 3.24] as const,
+    stemStart: [0, 0, 3.01] as const,
+    stemEnd: [0, 0, 3.08] as const,
+  },
+];
+
+function getBasisForNormal(normal: [number, number, number]): {
+  u: [number, number, number];
+  v: [number, number, number];
+} {
+  const [nx, ny, nz] = normal;
+  if (Math.abs(ny) > 0.5) {
+    return { u: [1, 0, 0], v: [0, 0, ny > 0 ? -1 : 1] };
+  }
+  if (Math.abs(nx) > 0.5) {
+    return { u: [0, 0, nx > 0 ? -1 : 1], v: [0, 1, 0] };
+  }
+  return { u: [nz > 0 ? 1 : -1, 0, 0], v: [0, 1, 0] };
+}
+
+function parseHexColor(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return [
+    Number.isFinite(r) ? r : 255,
+    Number.isFinite(g) ? g : 255,
+    Number.isFinite(b) ? b : 255,
+  ];
+}
+
+const shadedColorCache = new Map<string, string>();
+function getShadedHex(hex: string, factor: number): string {
+  const bucket = Math.round(factor * 24) / 24;
+  const key = `${hex}:${bucket}`;
+  const cached = shadedColorCache.get(key);
+  if (cached) return cached;
+
+  const [r, g, b] = parseHexColor(hex);
+  const clamped = Math.max(0.35, Math.min(1.08, bucket));
+  const sr = Math.min(255, Math.round(r * clamped));
+  const sg = Math.min(255, Math.round(g * clamped));
+  const sb = Math.min(255, Math.round(b * clamped));
+  const result = `rgb(${sr},${sg},${sb})`;
+  shadedColorCache.set(key, result);
+  return result;
+}
+
+export function FallbackCubeCanvas({
+  cubiesRef,
+  controllerRef,
+  speedRef,
+  dynamicSpeedRef,
+  resetSignalRef,
+  onControllerFinished,
+}: FallbackCubeCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onFinishedRef = useRef(onControllerFinished);
+
+  useEffect(() => {
+    onFinishedRef.current = onControllerFinished;
+  }, [onControllerFinished]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let disposed = false;
+    let width = Math.max(1, container.clientWidth);
+    let height = Math.max(1, container.clientHeight);
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const resizeCanvas = (): boolean => {
+      const nextWidth = Math.max(1, container.clientWidth);
+      const nextHeight = Math.max(1, container.clientHeight);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(nextWidth * nextDpr);
+      const targetH = Math.round(nextHeight * nextDpr);
+      if (
+        width !== nextWidth ||
+        height !== nextHeight ||
+        dpr !== nextDpr ||
+        canvas.width !== targetW ||
+        canvas.height !== targetH
+      ) {
+        width = nextWidth;
+        height = nextHeight;
+        dpr = nextDpr;
+        canvas.width = targetW;
+        canvas.height = targetH;
+        return true;
+      }
+      return false;
+    };
+    resizeCanvas();
+
+    const camera = new PerspectiveCamera(42, width / height, 0.1, 50);
+    camera.position.set(...DEFAULT_CAMERA_POSITION);
+    const target = new Vector3(...DEFAULT_CAMERA_TARGET);
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+
+    const spherical = new Spherical();
+    const offsetVec = new Vector3();
+    offsetVec.copy(camera.position).sub(target);
+    spherical.setFromVector3(offsetVec);
+
+    let lastSeenResetSignal = resetSignalRef.current;
+    const resetAnim = {
+      active: false,
+      elapsed: 0,
+      duration: 0.45,
+      startPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+      startTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+      endPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+      endTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+    };
+
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let lastPinchDist: number | null = null;
+
+    const onPointerDown = (e: PointerEvent) => {
+      resetAnim.active = false;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported
+      }
+      if (activePointers.size === 2) {
+        const pts = [...activePointers.values()];
+        lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const prev = activePointers.get(e.pointerId);
+      if (!prev) return;
+
+      if (activePointers.size === 1) {
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        offsetVec.copy(camera.position).sub(target);
+        spherical.setFromVector3(offsetVec);
+        const denom = Math.max(240, height);
+        spherical.theta -= ((2 * Math.PI * dx) / denom) * ROTATE_SPEED;
+        spherical.phi = Math.max(
+          MIN_PHI,
+          Math.min(MAX_PHI, spherical.phi - ((2 * Math.PI * dy) / denom) * ROTATE_SPEED)
+        );
+        offsetVec.setFromSpherical(spherical);
+        camera.position.copy(target).add(offsetVec);
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+      } else if (activePointers.size === 2) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const pts = [...activePointers.values()];
+        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (lastPinchDist !== null && dist > 0) {
+          const scale = lastPinchDist / dist;
+          offsetVec.copy(camera.position).sub(target);
+          spherical.setFromVector3(offsetVec);
+          spherical.radius = Math.max(
+            MIN_DISTANCE,
+            Math.min(MAX_DISTANCE, spherical.radius * scale)
+          );
+          offsetVec.setFromSpherical(spherical);
+          camera.position.copy(target).add(offsetVec);
+          camera.lookAt(target);
+          camera.updateMatrixWorld();
+        }
+        lastPinchDist = dist;
+      }
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        lastPinchDist = null;
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      resetAnim.active = false;
+      offsetVec.copy(camera.position).sub(target);
+      spherical.setFromVector3(offsetVec);
+      const factor = Math.pow(1.0012, e.deltaY);
+      spherical.radius = Math.max(
+        MIN_DISTANCE,
+        Math.min(MAX_DISTANCE, spherical.radius * factor)
+      );
+      offsetVec.setFromSpherical(spherical);
+      camera.position.copy(target).add(offsetVec);
+      camera.lookAt(target);
+      camera.updateMatrixWorld();
+    };
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUp);
+    canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    // Reusable math scratch objects (zero per-frame heap allocation in loop)
+    const invQuat = new Quaternion();
+    const vecX = new Vector3();
+    const vecY = new Vector3();
+    const vecZ = new Vector3();
+    const orientationSnapshot: RawCubeOrientationInput = {
+      xDeg: 0,
+      yDeg: 0,
+      zDeg: 0,
+      azimuthDeg: 0,
+      elevationDeg: 0,
+      axisX: { x: 1, y: 0, z: 0 },
+      axisY: { x: 0, y: 1, z: 0 },
+      axisZ: { x: 0, y: 0, z: 1 },
+    };
+
+    const lightA = new Vector3(6, 10, 8).normalize();
+    const lightB = new Vector3(-7, -4, -6).normalize();
+    const lightC = new Vector3(-6, 6, 4).normalize();
+
+    const cubieQuat = new Quaternion();
+    const cubieEuler = new Euler();
+    const cubiePos = new Vector3();
+    const tmpWorld = new Vector3();
+    const tmpNormal = new Vector3();
+    const tmpNormalCam = new Vector3();
+    const tmpCam = new Vector3();
+    const tmpCenterCam = new Vector3();
+    const tmpNegCenter = new Vector3();
+    const tmpUVec = new Vector3();
+    const tmpVVec = new Vector3();
+    const tmpCorner = new Vector3();
+    const ringEuler = new Euler();
+    const ringQuat = new Quaternion();
+    const ringLocalPt = new Vector3();
+    const ringPtA = new Vector3();
+    const ringPtB = new Vector3();
+
+    const projectPoint = (
+      world: Vector3,
+      focal: number,
+      cx: number,
+      cy: number
+    ): { x: number; y: number; z: number } | null => {
+      tmpCam.copy(world).applyMatrix4(camera.matrixWorldInverse);
+      if (tmpCam.z >= -0.1) return null;
+      const invZ = focal / -tmpCam.z;
+      return {
+        x: cx + tmpCam.x * invZ,
+        y: cy - tmpCam.y * invZ,
+        z: tmpCam.z,
+      };
+    };
+
+    const drawRingSet = (
+      pass: 'back' | 'front',
+      cubeDepthZ: number,
+      focal: number,
+      cx: number,
+      cy: number
+    ) => {
+      const snap = getCubeOrientation();
+
+      for (const spec of RING_SPECS) {
+        ringEuler.set(spec.rotation[0], spec.rotation[1], spec.rotation[2], 'XYZ');
+        ringQuat.setFromEuler(ringEuler);
+
+        const deg =
+          spec.axis === 'X'
+            ? snap.xDeg
+            : spec.axis === 'Y'
+              ? snap.yDeg
+              : snap.zDeg;
+        const positive =
+          spec.axis === 'X'
+            ? snap.xPositive
+            : spec.axis === 'Y'
+              ? snap.yPositive
+              : snap.zPositive;
+        const arcColor = positive ? '#22c55e' : '#ef4444';
+
+        // Base ring (64 segments)
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(31, 214, 92, 0.34)';
+        const baseSegs = 64;
+        for (let i = 0; i < baseSegs; i++) {
+          const t0 = (i / baseSegs) * Math.PI * 2;
+          const t1 = ((i + 1) / baseSegs) * Math.PI * 2;
+          ringPtA
+            .set(spec.radius * Math.cos(t0), spec.radius * Math.sin(t0), 0)
+            .applyQuaternion(ringQuat);
+          ringPtB
+            .set(spec.radius * Math.cos(t1), spec.radius * Math.sin(t1), 0)
+            .applyQuaternion(ringQuat);
+          const sA = projectPoint(ringPtA, focal, cx, cy);
+          const sB = projectPoint(ringPtB, focal, cx, cy);
+          if (!sA || !sB) continue;
+          const midZ = (sA.z + sB.z) * 0.5;
+          if ((pass === 'back' && midZ < cubeDepthZ) || (pass === 'front' && midZ >= cubeDepthZ)) {
+            ctx.beginPath();
+            ctx.moveTo(sA.x, sA.y);
+            ctx.lineTo(sB.x, sB.y);
+            ctx.stroke();
+          }
+        }
+
+        // 24 radial ticks
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(31, 214, 92, 0.45)';
+        for (let i = 0; i < 24; i++) {
+          const rad = (i / 24) * Math.PI * 2;
+          const isMajor = i % 6 === 0;
+          const isMedium = i % 3 === 0;
+          const rIn = spec.radius + 0.018;
+          const rOut = spec.radius + (isMajor ? 0.088 : isMedium ? 0.068 : 0.052);
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          ringPtA.set(rIn * cos, rIn * sin, 0).applyQuaternion(ringQuat);
+          ringPtB.set(rOut * cos, rOut * sin, 0).applyQuaternion(ringQuat);
+          const sA = projectPoint(ringPtA, focal, cx, cy);
+          const sB = projectPoint(ringPtB, focal, cx, cy);
+          if (!sA || !sB) continue;
+          const midZ = (sA.z + sB.z) * 0.5;
+          if ((pass === 'back' && midZ < cubeDepthZ) || (pass === 'front' && midZ >= cubeDepthZ)) {
+            ctx.beginPath();
+            ctx.moveTo(sA.x, sA.y);
+            ctx.lineTo(sB.x, sB.y);
+            ctx.stroke();
+          }
+        }
+
+        // Dynamic angle arc
+        const arcRadius = spec.radius - 0.032;
+        if (Math.abs(deg) >= 0.5) {
+          const arcSegs = 40;
+          const totalRad = deg * DEG2RAD;
+          ctx.lineWidth = 3.0;
+          ctx.strokeStyle = arcColor;
+          for (let i = 0; i < arcSegs; i++) {
+            const t0 = (i / arcSegs) * totalRad;
+            const t1 = ((i + 1) / arcSegs) * totalRad;
+            ringPtA
+              .set(arcRadius * Math.cos(t0), arcRadius * Math.sin(t0), 0)
+              .applyQuaternion(ringQuat);
+            ringPtB
+              .set(arcRadius * Math.cos(t1), arcRadius * Math.sin(t1), 0)
+              .applyQuaternion(ringQuat);
+            const sA = projectPoint(ringPtA, focal, cx, cy);
+            const sB = projectPoint(ringPtB, focal, cx, cy);
+            if (!sA || !sB) continue;
+            const midZ = (sA.z + sB.z) * 0.5;
+            if ((pass === 'back' && midZ < cubeDepthZ) || (pass === 'front' && midZ >= cubeDepthZ)) {
+              ctx.beginPath();
+              ctx.moveTo(sA.x, sA.y);
+              ctx.lineTo(sB.x, sB.y);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Origin pip & tip pip
+        ringLocalPt.set(arcRadius, 0, 0).applyQuaternion(ringQuat);
+        const originScreen = projectPoint(ringLocalPt, focal, cx, cy);
+        if (
+          originScreen &&
+          ((pass === 'back' && originScreen.z < cubeDepthZ) ||
+            (pass === 'front' && originScreen.z >= cubeDepthZ))
+        ) {
+          ctx.fillStyle = '#b6ffcc';
+          ctx.beginPath();
+          ctx.arc(originScreen.x, originScreen.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const tipRad = deg * DEG2RAD;
+        ringLocalPt
+          .set(arcRadius * Math.cos(tipRad), arcRadius * Math.sin(tipRad), 0)
+          .applyQuaternion(ringQuat);
+        const tipScreen = projectPoint(ringLocalPt, focal, cx, cy);
+        if (
+          tipScreen &&
+          ((pass === 'back' && tipScreen.z < cubeDepthZ) ||
+            (pass === 'front' && tipScreen.z >= cubeDepthZ))
+        ) {
+          ctx.fillStyle = arcColor;
+          ctx.beginPath();
+          ctx.arc(tipScreen.x, tipScreen.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Stem + Axis badge
+        ringPtA.set(spec.stemStart[0], spec.stemStart[1], spec.stemStart[2]);
+        ringPtB.set(spec.stemEnd[0], spec.stemEnd[1], spec.stemEnd[2]);
+        const sStart = projectPoint(ringPtA, focal, cx, cy);
+        const sEnd = projectPoint(ringPtB, focal, cx, cy);
+        if (sStart && sEnd) {
+          const midZ = (sStart.z + sEnd.z) * 0.5;
+          if ((pass === 'back' && midZ < cubeDepthZ) || (pass === 'front' && midZ >= cubeDepthZ)) {
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = 'rgba(182, 255, 204, 0.55)';
+            ctx.beginPath();
+            ctx.moveTo(sStart.x, sStart.y);
+            ctx.lineTo(sEnd.x, sEnd.y);
+            ctx.stroke();
+          }
+        }
+
+        ringLocalPt.set(spec.labelPos[0], spec.labelPos[1], spec.labelPos[2]);
+        const labelScreen = projectPoint(ringLocalPt, focal, cx, cy);
+        if (
+          labelScreen &&
+          ((pass === 'back' && labelScreen.z < cubeDepthZ) ||
+            (pass === 'front' && labelScreen.z >= cubeDepthZ))
+        ) {
+          const box = 18;
+          ctx.fillStyle = 'rgba(2, 12, 7, 0.92)';
+          ctx.strokeStyle = 'rgba(51, 255, 119, 0.85)';
+          ctx.lineWidth = 1.3;
+          ctx.fillRect(labelScreen.x - box / 2, labelScreen.y - box / 2, box, box);
+          ctx.strokeRect(labelScreen.x - box / 2, labelScreen.y - box / 2, box, box);
+          ctx.fillStyle = '#b6ffcc';
+          ctx.font = 'bold 11px "Share Tech Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(spec.axis, labelScreen.x, labelScreen.y + 0.5);
+        }
+      }
+    };
+
+    const drawQuad = (
+      pts: Array<{ x: number; y: number }>,
+      fill: string,
+      stroke?: string
+    ) => {
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      ctx.lineTo(pts[1].x, pts[1].y);
+      ctx.lineTo(pts[2].x, pts[2].y);
+      ctx.lineTo(pts[3].x, pts[3].y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    };
+
+    let rafId = 0;
+    let lastTime = performance.now();
+
+    const renderScene = () => {
+      // Render 3D scene onto 2D canvas
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const focal = (height / 2) / Math.tan((42 * DEG2RAD) / 2);
+      const cx = width / 2;
+      const cy = height / 2;
+
+      tmpCenterCam.set(0, 0, 0).applyMatrix4(camera.matrixWorldInverse);
+      const cubeDepthZ = tmpCenterCam.z;
+
+      drawRingSet('back', cubeDepthZ, focal, cx, cy);
+
+      // Sort cubies back-to-front by distance from camera
+      const sortedCubies = cubiesRef.current.map((cubie) => {
+        const t = cubieTransforms.get(cubie.id);
+        const pos = t ? t.position : cubie.position;
+        const rot = t ? t.rotation : ([0, 0, 0] as [number, number, number]);
+        cubiePos.set(pos[0], pos[1], pos[2]);
+        tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
+        return {
+          cubie,
+          pos,
+          rot,
+          distSq: tmpCam.lengthSq(),
+        };
+      });
+      sortedCubies.sort((a, b) =>
+        Math.abs(b.distSq - a.distSq) > 1e-6
+          ? b.distSq - a.distSq
+          : a.cubie.id.localeCompare(b.cubie.id)
+      );
+
+      const halfBox = CUBIE_SIZE / 2;
+      const halfSticker = STICKER_SIZE / 2;
+      const stickerOffset = CUBIE_SIZE / 2 + 0.012;
+
+      for (const item of sortedCubies) {
+        cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+        cubieEuler.set(item.rot[0], item.rot[1], item.rot[2], 'XYZ');
+        cubieQuat.setFromEuler(cubieEuler);
+
+        // Draw visible plastic faces
+        for (const face of BOX_FACES) {
+          tmpNormal
+            .set(face.normal[0], face.normal[1], face.normal[2])
+            .applyQuaternion(cubieQuat);
+          tmpWorld
+            .copy(tmpNormal)
+            .multiplyScalar(halfBox)
+            .add(cubiePos);
+          tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+          tmpNegCenter.copy(tmpCenterCam).negate();
+
+          tmpNormalCam
+            .copy(tmpNormal)
+            .transformDirection(camera.matrixWorldInverse);
+          if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+          tmpUVec
+            .set(face.u[0], face.u[1], face.u[2])
+            .applyQuaternion(cubieQuat)
+            .multiplyScalar(halfBox);
+          tmpVVec
+            .set(face.v[0], face.v[1], face.v[2])
+            .applyQuaternion(cubieQuat)
+            .multiplyScalar(halfBox);
+
+          const c0 = projectPoint(
+            tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const c1 = projectPoint(
+            tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const c2 = projectPoint(
+            tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const c3 = projectPoint(
+            tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          if (!c0 || !c1 || !c2 || !c3) continue;
+
+          const shade =
+            0.55 +
+            0.35 * Math.max(0, tmpNormal.dot(lightA)) +
+            0.18 * Math.max(0, tmpNormal.dot(lightB)) +
+            0.12 * Math.max(0, tmpNormal.dot(lightC));
+          drawQuad([c0, c1, c2, c3], getShadedHex(PLASTIC_COLOR, shade), '#0a0f0c');
+        }
+
+        // Draw visible stickers on top of plastic faces
+        for (const sticker of item.cubie.stickers) {
+          tmpNormal
+            .set(sticker.offset[0], sticker.offset[1], sticker.offset[2])
+            .applyQuaternion(cubieQuat);
+          tmpWorld
+            .copy(tmpNormal)
+            .multiplyScalar(stickerOffset)
+            .add(cubiePos);
+          tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+          tmpNegCenter.copy(tmpCenterCam).negate();
+
+          tmpNormalCam
+            .copy(tmpNormal)
+            .transformDirection(camera.matrixWorldInverse);
+          if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+          const basis = getBasisForNormal(sticker.offset);
+          tmpUVec
+            .set(basis.u[0], basis.u[1], basis.u[2])
+            .applyQuaternion(cubieQuat)
+            .multiplyScalar(halfSticker);
+          tmpVVec
+            .set(basis.v[0], basis.v[1], basis.v[2])
+            .applyQuaternion(cubieQuat)
+            .multiplyScalar(halfSticker);
+
+          const s0 = projectPoint(
+            tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const s1 = projectPoint(
+            tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const s2 = projectPoint(
+            tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          const s3 = projectPoint(
+            tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec),
+            focal,
+            cx,
+            cy
+          );
+          if (!s0 || !s1 || !s2 || !s3) continue;
+
+          const shade =
+            0.78 +
+            0.22 * Math.max(0, tmpNormal.dot(lightA)) +
+            0.1 * Math.max(0, tmpNormal.dot(lightB)) +
+            0.06 * Math.max(0, tmpNormal.dot(lightC));
+          drawQuad(
+            [s0, s1, s2, s3],
+            getShadedHex(sticker.color, shade),
+            'rgba(0,0,0,0.45)'
+          );
+        }
+      }
+
+      drawRingSet('front', cubeDepthZ, focal, cx, cy);
+    };
+
+    const scheduleResizeAndRender = () => {
+      queueMicrotask(() => {
+        if (disposed) return;
+        if (resizeCanvas()) {
+          renderScene();
+        }
+      });
+    };
+
+    const resizeObserver = new ResizeObserver(scheduleResizeAndRender);
+    resizeObserver.observe(container);
+    window.addEventListener('resize', scheduleResizeAndRender);
+
+    const frame = (now: number) => {
+      rafId = window.requestAnimationFrame(frame);
+      resizeCanvas();
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0), 0.05);
+      lastTime = now;
+
+      // Detect resetCamera() trigger
+      if (resetSignalRef.current !== lastSeenResetSignal) {
+        lastSeenResetSignal = resetSignalRef.current;
+        resetAnim.startPos.copy(camera.position);
+        resetAnim.startTarget.copy(target);
+        resetAnim.elapsed = 0;
+        resetAnim.active = true;
+      }
+
+      if (resetAnim.active) {
+        resetAnim.elapsed += dt;
+        const t = Math.min(resetAnim.elapsed / resetAnim.duration, 1);
+        const eased = 1 - Math.pow(1 - t, 3);
+        camera.position.lerpVectors(resetAnim.startPos, resetAnim.endPos, eased);
+        target.lerpVectors(resetAnim.startTarget, resetAnim.endTarget, eased);
+        camera.lookAt(target);
+        camera.updateMatrixWorld();
+        if (t >= 1) {
+          resetAnim.active = false;
+        }
+      }
+
+      // Publish live orientation telemetry to OrientationHud & AxisRings
+      invQuat.copy(camera.quaternion).invert();
+      const camPos = camera.position;
+      const dist = Math.hypot(camPos.x, camPos.y, camPos.z) || 1;
+      const azimuthDeg = Math.atan2(camPos.x, camPos.z) * RAD2DEG;
+      const elevationDeg =
+        Math.asin(Math.max(-1, Math.min(1, camPos.y / dist))) * RAD2DEG;
+      vecX.set(1, 0, 0).applyQuaternion(invQuat);
+      vecY.set(0, 1, 0).applyQuaternion(invQuat);
+      vecZ.set(0, 0, 1).applyQuaternion(invQuat);
+
+      orientationSnapshot.xDeg = elevationDeg;
+      orientationSnapshot.yDeg = -azimuthDeg;
+      orientationSnapshot.zDeg =
+        Math.asin(Math.max(-1, Math.min(1, vecX.y))) * RAD2DEG;
+      orientationSnapshot.azimuthDeg = azimuthDeg;
+      orientationSnapshot.elevationDeg = elevationDeg;
+      orientationSnapshot.axisX.x = vecX.x;
+      orientationSnapshot.axisX.y = vecX.y;
+      orientationSnapshot.axisX.z = vecX.z;
+      orientationSnapshot.axisY.x = vecY.x;
+      orientationSnapshot.axisY.y = vecY.y;
+      orientationSnapshot.axisY.z = vecY.z;
+      orientationSnapshot.axisZ.x = vecZ.x;
+      orientationSnapshot.axisZ.y = vecZ.y;
+      orientationSnapshot.axisZ.z = vecZ.z;
+      updateCubeOrientation(orientationSnapshot);
+
+      // Step active rotation controller
+      const controller = controllerRef.current;
+      if (controller && !controller.isDone) {
+        const finished = dynamicSpeedRef.current
+          ? controller.update(dt, { speed: speedRef.current })
+          : controller.update(dt);
+        if (finished) {
+          onFinishedRef.current();
+        } else {
+          for (const [id, t] of controller.getTransforms()) {
+            cubieTransforms.set(id, t);
+          }
+        }
+      }
+
+      renderScene();
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', scheduleResizeAndRender);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('wheel', onWheel);
+    };
+  }, [controllerRef, cubiesRef, dynamicSpeedRef, resetSignalRef, speedRef]);
+
+  return (
+    <div ref={containerRef} className="relative h-full w-full">
+      <canvas
+        ref={canvasRef}
+        data-testid="fallback-cube-canvas"
+        data-renderer="sw-3d"
+        aria-label="Interactive 3D Rubik's Cube (Software 3D Mode)"
+        className="absolute inset-0 block h-full w-full touch-none cursor-grab active:cursor-grabbing"
+      />
+    </div>
+  );
+}

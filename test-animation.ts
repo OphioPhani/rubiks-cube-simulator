@@ -1,4 +1,5 @@
-import { FACE_ROTATIONS } from './src/lib/cube';
+import { Euler, Quaternion, Vector3 } from 'three';
+import { CUBIE_SIZE, FACE_ROTATIONS } from './src/lib/cube';
 import { getRotationAxis, isOnLayer } from './src/lib/cubeMoves';
 import {
   applyMove,
@@ -12,6 +13,10 @@ import {
 } from './src/lib/cubeState';
 import { MoveQueue } from './src/lib/moveQueue';
 import {
+  buildMoveNavigationSteps,
+  getNavigationStepTiming,
+} from './src/lib/moveNavigation';
+import {
   canShuffleForStatus,
   canSolveForStatus,
   createPlaybackProgress,
@@ -24,6 +29,12 @@ import {
 } from './src/lib/rotationEngine';
 import { generateScramble } from './src/lib/scrambleGenerator';
 import { SolutionPlayer } from './src/lib/solutionPlayer';
+import {
+  cubieStickerStates,
+  cubieTransforms,
+  getStickerStateVersion,
+  syncTransforms,
+} from './src/lib/transformStore';
 import { solveCube } from './src/lib/solver/cubeSolver';
 import { notationToMoves } from './src/lib/solver/cubieModel';
 
@@ -527,6 +538,216 @@ async function runTests(): Promise<void> {
     const fakeMoves = new Array<Move>(45).fill({ face: 'U', turn: 1 });
     const sampleProgress = createPlaybackProgress(fakeMoves, 12, true);
     assert(sampleProgress.progressPercent === 26.7, '12/45 progress should be 26.7%');
+  });
+
+  await test('14. Move History forward/backward animated navigation via rotation controller', () => {
+    const startCubies = applyMoves(
+      createSolvedCubeState(),
+      notationToMoves("R U' F2 D L' B2 R2 U")
+    );
+    const solvedCheck = solveCube(startCubies);
+    assert(solvedCheck.success && solvedCheck.moves && solvedCheck.moves.length > 0, 'Expected valid solution');
+
+    const solution = notationToMoves("U R D' L F' B U2 R' D2 F2 L'");
+
+    // Forward step across all move types (U, D, L, R, F, B, ', 2)
+    const forwardSteps = buildMoveNavigationSteps(solution, 0, solution.length);
+    assert(forwardSteps.length === solution.length, 'Forward step count mismatch');
+
+    let cur = startCubies;
+    for (let i = 0; i < forwardSteps.length; i++) {
+      const step = forwardSteps[i];
+      assert(step.direction === 'forward', 'Expected forward direction');
+      assert(step.segmentIndex === i && step.completedAfter === i + 1, 'Forward step indices mismatch');
+
+      const { result, midTransforms } = stepControllerToCompletion(step.move, cur);
+      let rotatedCount = 0;
+      for (const c of cur) {
+        const [x, y, z] = c.position;
+        const onLayer = isOnLayer(step.move.face, x, y, z);
+        const mid = midTransforms.get(c.id)!;
+        const hasAngle =
+          Math.abs(mid.rotation[0]) > 0.05 ||
+          Math.abs(mid.rotation[1]) > 0.05 ||
+          Math.abs(mid.rotation[2]) > 0.05;
+        if (onLayer) {
+          rotatedCount++;
+          assert(hasAngle, `Cubie ${c.id} on face ${step.move.face} should visibly rotate mid-turn`);
+        } else {
+          assert(!hasAngle, `Cubie ${c.id} off face ${step.move.face} must stay stationary`);
+        }
+      }
+      assert(rotatedCount === 9, `Expected 9 cubies rotating for ${moveToNotation(step.move)}`);
+      cur = result;
+    }
+
+    const expectedAtEnd = applyMoves(startCubies, solution);
+    assert(statesEqual(cur, expectedAtEnd), 'Forward navigation must match logical target state');
+
+    // Backward step from N -> mid -> 0 via inverse rotations
+    const midIndex = 4;
+    const backwardToMid = buildMoveNavigationSteps(solution, solution.length, midIndex);
+    assert(backwardToMid.length === solution.length - midIndex, 'Backward-to-mid count mismatch');
+    for (const step of backwardToMid) {
+      assert(step.direction === 'backward', 'Expected backward direction');
+      const { result, midTransforms } = stepControllerToCompletion(step.move, cur);
+      let rotatedCount = 0;
+      for (const c of cur) {
+        const onLayer = isOnLayer(step.move.face, c.position[0], c.position[1], c.position[2]);
+        const mid = midTransforms.get(c.id)!;
+        const hasAngle =
+          Math.abs(mid.rotation[0]) > 0.05 ||
+          Math.abs(mid.rotation[1]) > 0.05 ||
+          Math.abs(mid.rotation[2]) > 0.05;
+        if (onLayer && hasAngle) rotatedCount++;
+      }
+      assert(rotatedCount === 9, 'Backward step must rotate 9 cubies through controller');
+      cur = result;
+    }
+    assert(
+      statesEqual(cur, applyMoves(startCubies, solution.slice(0, midIndex))),
+      'Backward navigation to mid index must restore exact intermediate cube state'
+    );
+
+    const backwardToZero = buildMoveNavigationSteps(solution, midIndex, 0);
+    assert(backwardToZero.length === midIndex, 'Backward-to-zero count mismatch');
+    for (const step of backwardToZero) {
+      cur = stepControllerToCompletion(step.move, cur).result;
+    }
+    assert(statesEqual(cur, startCubies), 'Round-trip navigation back to 0 must restore initial scrambled state');
+
+    // Real Kociemba solve round-trip (N -> 3 -> N reaches solved state)
+    const realStart = applyMoves(
+      createSolvedCubeState(),
+      notationToMoves("R U R' U' F2 D' L B2")
+    );
+    const kociemba = solveCube(realStart);
+    assert(kociemba.success && kociemba.moves && kociemba.moves.length >= 4, 'Expected Kociemba solution');
+    const kMoves = kociemba.moves!;
+    let kState = applyMoves(realStart, kMoves);
+    assert(isSolved(kState), 'End of real solution must be solved');
+    for (const step of buildMoveNavigationSteps(kMoves, kMoves.length, 3)) {
+      kState = stepControllerToCompletion(step.move, kState).result;
+    }
+    assert(
+      statesEqual(kState, applyMoves(realStart, kMoves.slice(0, 3))),
+      'Real Kociemba backward step must match prefix state'
+    );
+    for (const step of buildMoveNavigationSteps(kMoves, 3, kMoves.length)) {
+      kState = stepControllerToCompletion(step.move, kState).result;
+    }
+    assert(isSolved(kState), 'Real Kociemba forward step back to N must reach solved state');
+
+    // Timing rules: speed 0 still produces finite visible turn duration; active speed uses dynamicSpeed
+    const pausedTiming = getNavigationStepTiming(0, 1);
+    const pausedDur = pausedTiming.getDuration({ face: 'U', turn: 1 });
+    assert(!pausedTiming.dynamicSpeed && typeof pausedDur === 'number' && pausedDur > 0 && Number.isFinite(pausedDur), 'Paused navigation step must use finite rotation duration');
+    const activeTiming = getNavigationStepTiming(2, 5);
+    assert(activeTiming.dynamicSpeed && activeTiming.getDuration({ face: 'R', turn: 2 }) === undefined, 'Active speed navigation should use dynamicSpeed');
+  });
+
+  await test('15. Seamless atomic transform + sticker handoff at move completion (zero 1-frame snap)', () => {
+    const stickerOffset = CUBIE_SIZE / 2 + 0.005;
+    const faces: Face[] = ['U', 'D', 'F', 'B', 'R', 'L'];
+    const turns: Array<1 | 2 | 3> = [1, 2, 3];
+    const startCubies = applyMoves(
+      createSolvedCubeState(),
+      notationToMoves("R U' F2 D L' B")
+    );
+
+    for (const face of faces) {
+      for (const turn of turns) {
+        const move: Move = { face, turn };
+        syncTransforms(startCubies);
+        const versionBefore = getStickerStateVersion();
+        const controller = createRotationController(move, startCubies, {
+          duration: 0.2,
+        });
+
+        // Advance right up to 99.9% before completion (exact end pose with pre-commit stickers)
+        const doneEarly = controller.update(0.1999);
+        assert(!doneEarly, 'Expected controller not to finish before duration');
+        const preFinishTransforms = new Map(
+          Array.from(controller.getTransforms().entries()).map(([k, v]) => [
+            k,
+            { position: [...v.position] as [number, number, number], rotation: [...v.rotation] as [number, number, number] },
+          ])
+        );
+
+        // Complete move and commit atomically via syncTransforms
+        const finished = controller.update(0.01);
+        assert(finished, 'Expected controller to finish on completion step');
+        const result = controller.getResult();
+        syncTransforms(result);
+        const versionAfter = getStickerStateVersion();
+        assert(
+          versionAfter === versionBefore + 1,
+          'syncTransforms must bump stickerStateVersion atomically on move completion'
+        );
+
+        // Verify world-space sticker positions & normals match pre-commit rotated pose cleanly (< 1e-3)
+        for (let idx = 0; idx < startCubies.length; idx++) {
+          const preCubie = startCubies[idx];
+          const postCubie = result[idx];
+          const preT = preFinishTransforms.get(preCubie.id)!;
+          const postT = cubieTransforms.get(postCubie.id)!;
+          const storedStickers = cubieStickerStates.get(postCubie.id)!;
+
+          assert(
+            postT.rotation[0] === 0 && postT.rotation[1] === 0 && postT.rotation[2] === 0,
+            'Post-commit cubie transform rotation must reset cleanly to 0'
+          );
+          assert(
+            postT.position[0] === postCubie.position[0] &&
+              postT.position[1] === postCubie.position[1] &&
+              postT.position[2] === postCubie.position[2],
+            'Post-commit cubie transform position must match new logical position'
+          );
+          assert(
+            storedStickers.length === postCubie.stickers.length,
+            'Stored sticker count must match post-commit stickers'
+          );
+
+          const preQuat = new Quaternion().setFromEuler(
+            new Euler(preT.rotation[0], preT.rotation[1], preT.rotation[2], 'XYZ')
+          );
+          const preCubiePos = new Vector3(...preT.position);
+          const postCubiePos = new Vector3(...postT.position);
+
+          for (const preS of preCubie.stickers) {
+            const matchPost = storedStickers.find((s) => s.color === preS.color);
+            assert(Boolean(matchPost), `Missing post sticker for color ${preS.color}`);
+
+            const preLocalOffset = new Vector3(
+              preS.offset[0] * stickerOffset,
+              preS.offset[1] * stickerOffset,
+              preS.offset[2] * stickerOffset
+            );
+            const preWorld = preLocalOffset.applyQuaternion(preQuat).add(preCubiePos);
+
+            const postLocalOffset = new Vector3(
+              matchPost!.offset[0] * stickerOffset,
+              matchPost!.offset[1] * stickerOffset,
+              matchPost!.offset[2] * stickerOffset
+            );
+            const postWorld = postLocalOffset.add(postCubiePos);
+
+            const dist = preWorld.distanceTo(postWorld);
+            assert(
+              dist < 0.01,
+              `Sticker world-space snap detected on ${face}${turn} cubie ${preCubie.id}: dist=${dist}`
+            );
+
+            const preNormal = new Vector3(...preS.normal).applyQuaternion(preQuat);
+            const postNormal = new Vector3(...matchPost!.normal);
+            assert(
+              preNormal.distanceTo(postNormal) < 0.01,
+              `Sticker world normal mismatch on ${face}${turn} cubie ${preCubie.id}`
+            );
+          }
+        }
+      }
+    }
   });
 
   console.log(`\n${'='.repeat(50)}`);

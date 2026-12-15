@@ -17,6 +17,10 @@ import {
   type PlaybackProgress,
 } from './lib/playbackState';
 import { ANIMATION_CONFIG } from './lib/rotationEngine';
+import {
+  buildMoveNavigationSteps,
+  getNavigationStepTiming,
+} from './lib/moveNavigation';
 import { generateScramble } from './lib/scrambleGenerator';
 import { SolutionPlayer } from './lib/solutionPlayer';
 import { solveCube, type SolveResponse } from './lib/solver/cubeSolver';
@@ -45,19 +49,54 @@ export default function App() {
   const [playbackProgress, setPlaybackProgress] = useState<PlaybackProgress>(
     createIdlePlaybackProgress
   );
+  const [navigatingSegmentIndex, setNavigatingSegmentIndex] = useState<
+    number | null
+  >(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const rubikRef = useRef<RubikCubeHandle>(null);
   const workerRef = useRef<Worker | null>(null);
   const solutionPlayerRef = useRef<SolutionPlayer>(new SolutionPlayer());
   const solutionInitialCubiesRef = useRef<CubieState[] | null>(null);
+  const completedMovesRef = useRef(0);
+  const resumeAfterNavRef = useRef(false);
+  const navDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const navDelayResolverRef = useRef<(() => void) | null>(null);
   const playbackSessionRef = useRef(0);
   const speedRef = useRef<number>(DEFAULT_SPEED);
   const busyRef = useRef(false);
   const unmountedRef = useRef(false);
-  const [cubies, setCubies] = useState<CubieState[]>(() =>
+  const [initialCubies] = useState<CubieState[]>(() =>
     createSolvedCubeState()
   );
+  const cubiesRef = useRef<CubieState[]>(initialCubies);
+
+  const clearNavDelay = useCallback(() => {
+    if (navDelayTimerRef.current !== null) {
+      clearTimeout(navDelayTimerRef.current);
+      navDelayTimerRef.current = null;
+    }
+    if (navDelayResolverRef.current) {
+      const resolve = navDelayResolverRef.current;
+      navDelayResolverRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  const waitNavDelay = useCallback((ms: number, sessionToken: number): Promise<void> => {
+    if (ms <= 0 || unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      navDelayResolverRef.current = resolve;
+      navDelayTimerRef.current = setTimeout(() => {
+        navDelayTimerRef.current = null;
+        const done = navDelayResolverRef.current;
+        navDelayResolverRef.current = null;
+        done?.();
+      }, ms);
+    });
+  }, []);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -75,12 +114,13 @@ export default function App() {
 
     return () => {
       unmountedRef.current = true;
+      clearNavDelay();
       player.cancel();
       rubik?.cancel();
       workerRef.current?.terminate();
       workerRef.current = null;
     };
-  }, []);
+  }, [clearNavDelay]);
 
   // Elapsed solving timer: ticks only while actively Solving, freezes cleanly when Paused
   useEffect(() => {
@@ -105,6 +145,9 @@ export default function App() {
     setSpeed(normalized);
     rubikRef.current?.setSpeed(normalized);
     solutionPlayerRef.current.setSpeed(normalized);
+    if (resumeAfterNavRef.current) {
+      setStatus(normalized === 0 ? 'Paused' : 'Solving');
+    }
   }, []);
 
   const handleResetCamera = useCallback(() => {
@@ -168,7 +211,7 @@ export default function App() {
 
   const handleMoveComplete = useCallback((result: CubieState[]) => {
     if (unmountedRef.current) return;
-    setCubies(result);
+    cubiesRef.current = result;
     setMoveCount((n) => n + 1);
   }, []);
 
@@ -195,12 +238,14 @@ export default function App() {
           },
           onProgress: (progress) => {
             if (!unmountedRef.current && playbackSessionRef.current === sessionToken) {
+              completedMovesRef.current = progress.completedMoves;
               setPlaybackProgress(progress);
             }
           },
           onMoveComplete: (nextCubies, progress) => {
             if (!unmountedRef.current && playbackSessionRef.current === sessionToken) {
-              setCubies(nextCubies);
+              completedMovesRef.current = progress.completedMoves;
+              cubiesRef.current = nextCubies;
               setPlaybackProgress(progress);
             }
           },
@@ -216,7 +261,8 @@ export default function App() {
         }
 
         if (runResult.status === 'completed' && isSolved(runResult.finalCubies)) {
-          setCubies(runResult.finalCubies);
+          completedMovesRef.current = runResult.progress.completedMoves;
+          cubiesRef.current = runResult.finalCubies;
           setPlaybackProgress(runResult.progress);
           setStatus('Solved');
         } else if (runResult.status !== 'cancelled') {
@@ -247,8 +293,12 @@ export default function App() {
     const sessionToken = ++playbackSessionRef.current;
 
     try {
+      clearNavDelay();
+      setNavigatingSegmentIndex(null);
+      resumeAfterNavRef.current = false;
       solutionPlayerRef.current.cancel();
       solutionInitialCubiesRef.current = null;
+      completedMovesRef.current = 0;
       setErrorMessage(null);
       setStatus('Shuffling');
       setMoveCount(0);
@@ -262,7 +312,7 @@ export default function App() {
       setPlaybackProgress(createIdlePlaybackProgress());
 
       const solved = createSolvedCubeState();
-      setCubies(solved);
+      cubiesRef.current = solved;
       rubikRef.current?.setCubies(solved);
 
       const scramble = generateScramble({ minLength: 20, maxLength: 25 });
@@ -295,7 +345,7 @@ export default function App() {
         busyRef.current = false;
       }
     }
-  }, [status]);
+  }, [status, clearNavDelay]);
 
   const handleSolve = useCallback(async () => {
     if (busyRef.current || !canSolveForStatus(status)) return;
@@ -303,17 +353,23 @@ export default function App() {
     const sessionToken = ++playbackSessionRef.current;
 
     try {
+      clearNavDelay();
+      setNavigatingSegmentIndex(null);
+      resumeAfterNavRef.current = false;
       setErrorMessage(null);
-      const currentCubies = cloneCubies(rubikRef.current?.getCubies() ?? cubies);
+      const currentCubies = cloneCubies(
+        rubikRef.current?.getCubies() ?? cubiesRef.current
+      );
 
       // Resume from jumped segment of an already-calculated solution when applicable
-      const resumeIdx = playbackProgress.completedMoves;
+      const resumeIdx = completedMovesRef.current;
       if (
         solutionMoves.length > 0 &&
         solutionInitialCubiesRef.current !== null &&
         resumeIdx < solutionMoves.length &&
         verifySolution(currentCubies, solutionMoves.slice(resumeIdx)).verified
       ) {
+        completedMovesRef.current = resumeIdx;
         setPlaybackProgress(createPlaybackProgress(solutionMoves, resumeIdx, true));
         setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
         await playSolutionFromIndex(
@@ -361,6 +417,7 @@ export default function App() {
 
       const moves = result.moves;
       solutionInitialCubiesRef.current = cloneCubies(currentCubies);
+      completedMovesRef.current = 0;
       setSolutionMoves(moves);
       setSolutionNotation(result.notation ?? '');
       setSolutionMoveCount(moves.length);
@@ -383,15 +440,14 @@ export default function App() {
     }
   }, [
     status,
-    cubies,
-    playbackProgress.completedMoves,
     solutionMoves,
+    clearNavDelay,
     solveCubeAsync,
     playSolutionFromIndex,
   ]);
 
   const handleSelectMove = useCallback(
-    (targetCompletedCount: number) => {
+    async (targetCompletedCount: number) => {
       if (status === 'Shuffling' || status === 'Calculating') return;
       const baseCubies = solutionInitialCubiesRef.current;
       if (!baseCubies || solutionMoves.length === 0) return;
@@ -400,53 +456,192 @@ export default function App() {
         0,
         Math.min(targetCompletedCount, solutionMoves.length)
       );
-      const wasPlaying = status === 'Solving' || status === 'Paused';
+      const wasPlaying =
+        status === 'Solving' || status === 'Paused' || resumeAfterNavRef.current;
       const sessionToken = ++playbackSessionRef.current;
 
+      clearNavDelay();
       solutionPlayerRef.current.cancel();
       rubikRef.current?.cancel();
       busyRef.current = false;
 
-      const targetCubies = applyMoves(
-        cloneCubies(baseCubies),
-        solutionMoves.slice(0, clampedTarget)
+      const fromIdx = Math.max(
+        0,
+        Math.min(completedMovesRef.current, solutionMoves.length)
       );
-      rubikRef.current?.setCubies(targetCubies);
-      setCubies(targetCubies);
+      let currentCubies = applyMoves(
+        cloneCubies(baseCubies),
+        solutionMoves.slice(0, fromIdx)
+      );
+      rubikRef.current?.setCubies(currentCubies);
+      cubiesRef.current = currentCubies;
       setErrorMessage(null);
 
-      if (clampedTarget === solutionMoves.length && isSolved(targetCubies)) {
+      const steps = buildMoveNavigationSteps(
+        solutionMoves,
+        fromIdx,
+        clampedTarget
+      );
+
+      if (steps.length === 0) {
+        setNavigatingSegmentIndex(null);
+        resumeAfterNavRef.current = false;
+        if (clampedTarget === solutionMoves.length && isSolved(currentCubies)) {
+          setPlaybackProgress(
+            createPlaybackProgress(solutionMoves, clampedTarget, false)
+          );
+          setStatus('Solved');
+          return;
+        }
+        if (wasPlaying) {
+          busyRef.current = true;
+          setPlaybackProgress(
+            createPlaybackProgress(solutionMoves, clampedTarget, true)
+          );
+          setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+          void playSolutionFromIndex(
+            currentCubies,
+            solutionMoves,
+            clampedTarget,
+            sessionToken
+          );
+          return;
+        }
         setPlaybackProgress(
           createPlaybackProgress(solutionMoves, clampedTarget, false)
         );
-        setStatus('Solved');
+        setStatus('Scrambled');
         return;
       }
 
+      busyRef.current = true;
+      resumeAfterNavRef.current = wasPlaying;
+      const useDynamicSpeed = speedRef.current > 0;
       if (wasPlaying) {
-        busyRef.current = true;
-        setPlaybackProgress(
-          createPlaybackProgress(solutionMoves, clampedTarget, true)
-        );
         setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
-        void playSolutionFromIndex(
-          targetCubies,
-          solutionMoves,
-          clampedTarget,
-          sessionToken
-        );
-        return;
       }
 
-      setPlaybackProgress(
-        createPlaybackProgress(solutionMoves, clampedTarget, false)
-      );
-      setStatus('Scrambled');
+      let handedOffToPlayback = false;
+      try {
+        for (let idx = 0; idx < steps.length; idx++) {
+          if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+            return;
+          }
+          const step = steps[idx];
+          setNavigatingSegmentIndex(step.segmentIndex);
+
+          const inFlightProgress = createPlaybackProgress(
+            solutionMoves,
+            completedMovesRef.current,
+            true
+          );
+          setPlaybackProgress({
+            ...inFlightProgress,
+            currentMoveIndex: step.segmentIndex,
+            currentMove: step.move,
+          });
+
+          const stepTiming = getNavigationStepTiming(
+            useDynamicSpeed ? speedRef.current : 0,
+            steps.length
+          );
+          const nextCubies = await rubikRef.current?.animateMove(step.move, {
+            duration: stepTiming.getDuration(step.move),
+            dynamicSpeed: stepTiming.dynamicSpeed,
+          });
+
+          if (
+            !nextCubies ||
+            unmountedRef.current ||
+            playbackSessionRef.current !== sessionToken
+          ) {
+            return;
+          }
+
+          currentCubies = nextCubies;
+          completedMovesRef.current = step.completedAfter;
+          cubiesRef.current = nextCubies;
+          setPlaybackProgress(
+            createPlaybackProgress(
+              solutionMoves,
+              step.completedAfter,
+              idx < steps.length - 1 || wasPlaying
+            )
+          );
+
+          if (idx < steps.length - 1) {
+            const delayMs = getNavigationStepTiming(
+              useDynamicSpeed ? speedRef.current : 0,
+              steps.length
+            ).interMoveDelayMs;
+            await waitNavDelay(delayMs, sessionToken);
+          }
+        }
+
+        if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+          return;
+        }
+
+        setNavigatingSegmentIndex(null);
+        resumeAfterNavRef.current = false;
+
+        if (clampedTarget === solutionMoves.length && isSolved(currentCubies)) {
+          setPlaybackProgress(
+            createPlaybackProgress(solutionMoves, clampedTarget, false)
+          );
+          setStatus('Solved');
+          return;
+        }
+
+        if (wasPlaying) {
+          handedOffToPlayback = true;
+          setPlaybackProgress(
+            createPlaybackProgress(solutionMoves, clampedTarget, true)
+          );
+          setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+          await playSolutionFromIndex(
+            currentCubies,
+            solutionMoves,
+            clampedTarget,
+            sessionToken
+          );
+          return;
+        }
+
+        setPlaybackProgress(
+          createPlaybackProgress(solutionMoves, clampedTarget, false)
+        );
+        setStatus('Scrambled');
+      } catch (err) {
+        if (!unmountedRef.current && playbackSessionRef.current === sessionToken) {
+          setStatus('Error');
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : 'Failed while animating move navigation'
+          );
+        }
+      } finally {
+        if (playbackSessionRef.current === sessionToken && !handedOffToPlayback) {
+          setNavigatingSegmentIndex(null);
+          resumeAfterNavRef.current = false;
+          busyRef.current = false;
+        }
+      }
     },
-    [status, solutionMoves, playSolutionFromIndex]
+    [
+      status,
+      solutionMoves,
+      clearNavDelay,
+      waitNavDelay,
+      playSolutionFromIndex,
+    ]
   );
 
-  const isRadarActive = status === 'Shuffling' || status === 'Solving';
+  const isRadarActive =
+    status === 'Shuffling' ||
+    status === 'Solving' ||
+    navigatingSegmentIndex !== null;
   const footerLine =
     status === 'Paused'
       ? 'PLAYBACK SUSPENDED AT 0.0× · INCREASE SPEED TO RESUME'
@@ -468,7 +663,7 @@ export default function App() {
 
       <main className="mx-auto grid w-full max-w-[1320px] flex-1 gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[1fr_370px] xl:grid-cols-[1fr_400px]">
         {/* Central Tactical 3D Visualization + Segmented Move History Bar */}
-        <div className="flex flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-3">
           <section className="codec-panel-deep codec-corner relative flex h-[44vh] min-h-[300px] flex-col overflow-hidden sm:h-[48vh] lg:flex-1 lg:min-h-[480px]">
             <header className="relative z-10 flex items-center justify-between gap-2 border-b border-codec-green/25 bg-black/65 px-3 py-1.5">
               <span className="codec-label !text-codec-green/90">
@@ -490,7 +685,7 @@ export default function App() {
               <div className="relative z-10 h-full w-full">
                 <RubikCube
                   ref={rubikRef}
-                  cubies={cubies}
+                  cubies={initialCubies}
                   speed={speed}
                   onMoveComplete={handleMoveComplete}
                 />
@@ -502,12 +697,13 @@ export default function App() {
             moves={solutionMoves}
             completedMoves={playbackProgress.completedMoves}
             status={status}
+            activeSegmentIndex={navigatingSegmentIndex}
             onSelectMove={handleSelectMove}
           />
         </div>
 
         {/* Right / Bottom Command & Calibration Console */}
-        <aside className="flex flex-col gap-3">
+        <aside className="flex min-w-0 flex-col gap-3">
           <Controls
             speed={speed}
             onSetSpeed={handleSpeedChange}
@@ -521,6 +717,7 @@ export default function App() {
             solutionMs={solutionMs}
             playbackProgress={playbackProgress}
             errorMessage={errorMessage}
+            isNavigating={navigatingSegmentIndex !== null}
             onShuffle={handleShuffle}
             onSolve={handleSolve}
           />

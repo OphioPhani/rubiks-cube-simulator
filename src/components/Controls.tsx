@@ -35,6 +35,7 @@ interface ControlsProps {
   solutionMs: number;
   playbackProgress: PlaybackProgress;
   errorMessage: string | null;
+  isNavigating?: boolean;
   onShuffle: () => void;
   onSolve: () => void;
 }
@@ -56,6 +57,7 @@ export function Controls({
   solutionMs,
   playbackProgress,
   errorMessage,
+  isNavigating = false,
   onShuffle,
   onSolve,
 }: ControlsProps) {
@@ -66,8 +68,8 @@ export function Controls({
   const isSolved = status === 'Solved';
   const isError = status === 'Error';
 
-  const shuffleEnabled = canShuffleForStatus(status);
-  const solveEnabled = canSolveForStatus(status);
+  const shuffleEnabled = canShuffleForStatus(status) && !isNavigating;
+  const solveEnabled = canSolveForStatus(status) && !isNavigating;
   const speedEnabled = canAdjustSpeedForStatus(status);
   const speedPaused = isPausedSpeed(speed);
   const speedLabel = getSpeedLabel(speed);

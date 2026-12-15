@@ -16,7 +16,7 @@ export function CodecFooter({
           <br />
           SOLVER: KOCIEMBA-2P
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="mb-1 flex items-center gap-2 text-[10px] tracking-[0.2em] text-codec-green/75">
             <span
               className={`inline-block h-[7px] w-[7px] bg-codec-green shadow-[0_0_8px_rgba(51,255,119,0.9)] ${

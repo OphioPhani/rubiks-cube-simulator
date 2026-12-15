@@ -138,7 +138,7 @@ export function OrientationHud({
   }, []);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+    <div className="pointer-events-none absolute inset-0 z-20 select-none overflow-hidden">
       {/* Subtle tactical background grid */}
       <div
         className="absolute inset-0 opacity-25"
@@ -150,104 +150,109 @@ export function OrientationHud({
         }}
       />
 
-      {/* Top-left: Live X, Y, Z Euler orientation angles (Green >= 0°, Red < 0°) */}
-      <div
-        className="absolute left-2.5 top-2 border border-codec-green/30 bg-black/75 px-2.5 py-1.5 backdrop-blur-[2px]"
-        data-testid="orientation-xyz"
-      >
-        <div className="flex items-center justify-between gap-3 text-[9px] tracking-[0.2em] text-codec-green/60">
-          <span>ORIENTATION // XYZ</span>
-          <span className="hidden sm:inline tracking-[0.14em]">
-            <span className="text-[#22c55e]">+POS</span>{' '}
-            <span className="text-codec-green/40">/</span>{' '}
-            <span className="text-[#ef4444]">-NEG</span>
-          </span>
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] tracking-[0.12em] tabular-nums">
-          <span>
-            <span className="text-codec-green/60">X </span>
-            <span
-              ref={xReadoutRef}
-              data-axis="X"
-              data-sign="positive"
-              className="phosphor-dim"
-              style={{ color: '#33ff77' }}
-            >
-              +021.3°
-            </span>
-          </span>
-          <span>
-            <span className="text-codec-green/60">Y </span>
-            <span
-              ref={yReadoutRef}
-              data-axis="Y"
-              data-sign="negative"
-              className="phosphor-red"
-              style={{ color: '#ef4444' }}
-            >
-              -031.8°
-            </span>
-          </span>
-          <span>
-            <span className="text-codec-green/60">Z </span>
-            <span
-              ref={zReadoutRef}
-              data-axis="Z"
-              data-sign="positive"
-              className="phosphor-dim"
-              style={{ color: '#33ff77' }}
-            >
-              +014.3°
-            </span>
-          </span>
-        </div>
-      </div>
-
-      {/* Top-right: Azimuth & Elevation telemetry + Neutral POV Reset */}
-      <div className="absolute right-2.5 top-2 flex flex-col items-end gap-1.5">
+      {/* Top HUD row: flex-separated so left & right panels never overlap on small mobile */}
+      <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-2 sm:inset-x-2.5">
+        {/* Top-left: Live X, Y, Z Euler orientation angles (Green >= 0°, Red < 0°) */}
         <div
-          className="border border-codec-green/25 bg-black/70 px-2.5 py-1.5 text-right"
-          data-testid="orientation-azm-elv"
+          className="border border-codec-green/30 bg-black/75 px-2 py-1 backdrop-blur-[2px] sm:px-2.5 sm:py-1.5"
+          data-testid="orientation-xyz"
         >
-          <div className="text-[9px] tracking-[0.2em] text-codec-green/60">
-            ORBIT // ZOOM ENABLED
+          <div className="flex items-center justify-between gap-2 text-[8px] tracking-[0.18em] text-codec-green/60 sm:gap-3 sm:text-[9px] sm:tracking-[0.2em]">
+            <span className="sm:hidden">ORIENT // XYZ</span>
+            <span className="hidden sm:inline">ORIENTATION // XYZ</span>
+            <span className="hidden sm:inline tracking-[0.14em]">
+              <span className="text-[#22c55e]">+POS</span>{' '}
+              <span className="text-codec-green/40">/</span>{' '}
+              <span className="text-[#ef4444]">-NEG</span>
+            </span>
           </div>
-          <div className="mt-0.5 flex items-center justify-end gap-2 text-[10px] sm:text-[11px] tracking-[0.12em] tabular-nums">
-            <span>
-              <span className="text-codec-green/60">AZM </span>
-              <span ref={azmReadoutRef} className="text-codec-bright">
-                +031.8°
+          <div className="mt-0.5 flex flex-col gap-x-2.5 gap-y-0.5 text-[10px] tracking-[0.1em] tabular-nums sm:flex-row sm:flex-wrap sm:items-center sm:text-[11px] sm:tracking-[0.12em]">
+            <span className="whitespace-nowrap">
+              <span className="text-codec-green/60">X </span>
+              <span
+                ref={xReadoutRef}
+                data-axis="X"
+                data-sign="positive"
+                className="phosphor-dim"
+                style={{ color: '#33ff77' }}
+              >
+                +021.3°
               </span>
             </span>
-            <span className="text-codec-green/35">·</span>
-            <span>
-              <span className="text-codec-green/60">ELV </span>
-              <span ref={elvReadoutRef} className="text-codec-bright">
-                +022.1°
+            <span className="whitespace-nowrap">
+              <span className="text-codec-green/60">Y </span>
+              <span
+                ref={yReadoutRef}
+                data-axis="Y"
+                data-sign="negative"
+                className="phosphor-red"
+                style={{ color: '#ef4444' }}
+              >
+                -031.8°
+              </span>
+            </span>
+            <span className="whitespace-nowrap">
+              <span className="text-codec-green/60">Z </span>
+              <span
+                ref={zReadoutRef}
+                data-axis="Z"
+                data-sign="positive"
+                className="phosphor-dim"
+                style={{ color: '#33ff77' }}
+              >
+                +014.3°
               </span>
             </span>
           </div>
         </div>
 
-        {onResetCamera && (
-          <button
-            type="button"
-            onClick={onResetCamera}
-            data-testid="reset-camera-btn"
-            title="Reset camera to neutral POV (R)"
-            aria-label="Reset camera to neutral POV"
-            className="codec-btn pointer-events-auto inline-flex items-center gap-1.5 bg-black/80 px-2.5 py-1 text-[10px] tracking-[0.18em]"
+        {/* Top-right: Azimuth & Elevation telemetry + Neutral POV Reset */}
+        <div className="flex flex-col items-end gap-1.5">
+          <div
+            className="border border-codec-green/25 bg-black/70 px-2 py-1 text-right sm:px-2.5 sm:py-1.5"
+            data-testid="orientation-azm-elv"
           >
-            <RotateCcw className="h-3 w-3 shrink-0" />
-            <span>RESET CAM</span>
-          </button>
-        )}
+            <div className="text-[8px] tracking-[0.16em] text-codec-green/60 sm:text-[9px] sm:tracking-[0.2em]">
+              <span className="sm:hidden">ORBIT // ZOOM</span>
+              <span className="hidden sm:inline">ORBIT // ZOOM ENABLED</span>
+            </div>
+            <div className="mt-0.5 flex flex-col items-end gap-y-0.5 text-[10px] tracking-[0.1em] tabular-nums sm:flex-row sm:items-center sm:justify-end sm:gap-2 sm:text-[11px] sm:tracking-[0.12em]">
+              <span className="whitespace-nowrap">
+                <span className="text-codec-green/60">AZM </span>
+                <span ref={azmReadoutRef} className="text-codec-bright">
+                  +031.8°
+                </span>
+              </span>
+              <span className="hidden text-codec-green/35 sm:inline">·</span>
+              <span className="whitespace-nowrap">
+                <span className="text-codec-green/60">ELV </span>
+                <span ref={elvReadoutRef} className="text-codec-bright">
+                  +022.1°
+                </span>
+              </span>
+            </div>
+          </div>
+
+          {onResetCamera && (
+            <button
+              type="button"
+              onClick={onResetCamera}
+              data-testid="reset-camera-btn"
+              title="Reset camera to neutral POV (R)"
+              aria-label="Reset camera to neutral POV"
+              className="codec-btn pointer-events-auto inline-flex items-center gap-1.5 whitespace-nowrap bg-black/80 px-2 py-1 text-[9px] tracking-[0.16em] sm:px-2.5 sm:text-[10px] sm:tracking-[0.18em]"
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span>RESET CAM</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Bottom-left: Live 3D XYZ Axis Gimbal */}
-      <div className="absolute bottom-2 left-2.5 flex items-end gap-2">
-        <div className="border border-codec-green/30 bg-black/75 p-1" data-testid="xyz-gimbal">
-          <svg viewBox="0 0 88 88" className="h-[68px] w-[68px] sm:h-[78px] sm:w-[78px]">
+      <div className="absolute bottom-2 left-2 flex items-end gap-2 sm:left-2.5">
+        <div className="border border-codec-green/30 bg-black/75 p-0.5 sm:p-1" data-testid="xyz-gimbal">
+          <svg viewBox="0 0 88 88" className="h-[52px] w-[52px] sm:h-[78px] sm:w-[78px]">
             <circle
               cx="44"
               cy="44"
@@ -361,7 +366,7 @@ export function OrientationHud({
             </text>
           </svg>
         </div>
-        <div className="hidden pb-1 text-[9px] tracking-[0.2em] text-codec-green/45 sm:block">
+        <div className="hidden pb-1 text-[9px] tracking-[0.2em] text-codec-green/45 xl:block">
           3D AXIS RINGS ACTIVE
           <br />
           TRK.MODE: KOCIEMBA-2P
@@ -369,7 +374,7 @@ export function OrientationHud({
       </div>
 
       {/* Bottom-right lock status */}
-      <div className="absolute bottom-2.5 right-3 text-[9px] tracking-[0.2em] text-codec-green/45">
+      <div className="absolute bottom-2.5 right-2.5 text-[8px] tracking-[0.16em] text-codec-green/45 sm:right-3 sm:text-[9px] sm:tracking-[0.2em]">
         LOCK: {active ? 'ENGAGED' : 'STANDBY'}
       </div>
     </div>
