@@ -58,8 +58,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       negLine: SVGLineElement | null,
       dot: SVGCircleElement | null,
       label: SVGTextElement | null,
-      axis: AxisProjection,
-      deg: number
+      axis: AxisProjection
     ) => {
       const cx = 44;
       const cy = 44;
@@ -70,16 +69,11 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       const ny = cy + axis.y * (radius * 0.55);
       const lx = cx + axis.x * (radius + 9);
       const ly = cy - axis.y * (radius + 9);
-      const opacity = (0.4 + 0.6 * ((axis.z + 1) / 2)).toFixed(2);
-
-      const isPositive = Math.abs(deg) < 0.05 || deg >= 0;
-      const strokeColor = isPositive ? '#22c55e' : '#ef4444';
-      const tipColor = isPositive ? '#b6ffcc' : '#fca5a5';
+      const opacity = (0.45 + 0.55 * ((axis.z + 1) / 2)).toFixed(2);
 
       if (line) {
         line.setAttribute('x2', px.toFixed(1));
         line.setAttribute('y2', py.toFixed(1));
-        line.setAttribute('stroke', strokeColor);
         line.setAttribute('opacity', opacity);
       }
       if (negLine) {
@@ -89,13 +83,11 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       if (dot) {
         dot.setAttribute('cx', px.toFixed(1));
         dot.setAttribute('cy', py.toFixed(1));
-        dot.setAttribute('fill', tipColor);
         dot.setAttribute('opacity', opacity);
       }
       if (label) {
         label.setAttribute('x', lx.toFixed(1));
         label.setAttribute('y', ly.toFixed(1));
-        label.setAttribute('fill', tipColor);
         label.setAttribute('opacity', opacity);
       }
     };
@@ -117,24 +109,21 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
         gimbalXNegLineRef.current,
         gimbalXDotRef.current,
         gimbalXLabelRef.current,
-        snap.axisX,
-        snap.xDeg
+        snap.axisX
       );
       updateGimbalAxis(
         gimbalYLineRef.current,
         gimbalYNegLineRef.current,
         gimbalYDotRef.current,
         gimbalYLabelRef.current,
-        snap.axisY,
-        snap.yDeg
+        snap.axisY
       );
       updateGimbalAxis(
         gimbalZLineRef.current,
         gimbalZNegLineRef.current,
         gimbalZDotRef.current,
         gimbalZLabelRef.current,
-        snap.axisZ,
-        snap.zDeg
+        snap.axisZ
       );
     };
 
@@ -236,7 +225,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
 
       {/* Bottom-left: Live 3D XYZ Axis Gimbal */}
       <div className="absolute bottom-2 left-2.5 flex items-end gap-2">
-        <div className="border border-codec-green/30 bg-black/75 p-1">
+        <div className="border border-codec-green/30 bg-black/75 p-1" data-testid="xyz-gimbal">
           <svg viewBox="0 0 88 88" className="h-[68px] w-[68px] sm:h-[78px] sm:w-[78px]">
             <circle
               cx="44"
@@ -253,7 +242,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="28"
               y2="44"
-              stroke="rgba(51,255,119,0.2)"
+              stroke="rgba(59,130,246,0.3)"
               strokeWidth="1"
               strokeDasharray="2 2"
             />
@@ -263,7 +252,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="44"
               y2="60"
-              stroke="rgba(51,255,119,0.2)"
+              stroke="rgba(239,68,68,0.3)"
               strokeWidth="1"
               strokeDasharray="2 2"
             />
@@ -273,42 +262,45 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="34"
               y2="34"
-              stroke="rgba(51,255,119,0.2)"
+              stroke="rgba(34,197,94,0.3)"
               strokeWidth="1"
               strokeDasharray="2 2"
             />
 
             <line
               ref={gimbalXLineRef}
+              data-gimbal-axis="X"
               x1="44"
               y1="44"
               x2="70"
               y2="44"
-              stroke="#22c55e"
-              strokeWidth="1.6"
+              stroke="#3b82f6"
+              strokeWidth="1.8"
             />
             <line
               ref={gimbalYLineRef}
+              data-gimbal-axis="Y"
               x1="44"
               y1="44"
               x2="44"
               y2="18"
-              stroke="#22c55e"
-              strokeWidth="1.6"
+              stroke="#ef4444"
+              strokeWidth="1.8"
             />
             <line
               ref={gimbalZLineRef}
+              data-gimbal-axis="Z"
               x1="44"
               y1="44"
               x2="58"
               y2="58"
               stroke="#22c55e"
-              strokeWidth="1.6"
+              strokeWidth="1.8"
             />
 
-            <circle ref={gimbalXDotRef} cx="70" cy="44" r="2.5" fill="#b6ffcc" />
-            <circle ref={gimbalYDotRef} cx="44" cy="18" r="2.5" fill="#b6ffcc" />
-            <circle ref={gimbalZDotRef} cx="58" cy="58" r="2.5" fill="#b6ffcc" />
+            <circle ref={gimbalXDotRef} cx="70" cy="44" r="2.5" fill="#60a5fa" />
+            <circle ref={gimbalYDotRef} cx="44" cy="18" r="2.5" fill="#f87171" />
+            <circle ref={gimbalZDotRef} cx="58" cy="58" r="2.5" fill="#33ff77" />
 
             <text
               ref={gimbalXLabelRef}
@@ -316,7 +308,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y="47"
               textAnchor="middle"
               dominantBaseline="central"
-              fill="#b6ffcc"
+              fill="#60a5fa"
               fontSize="9"
               fontWeight="bold"
             >
@@ -328,7 +320,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y="9"
               textAnchor="middle"
               dominantBaseline="central"
-              fill="#b6ffcc"
+              fill="#f87171"
               fontSize="9"
               fontWeight="bold"
             >
@@ -340,7 +332,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y="64"
               textAnchor="middle"
               dominantBaseline="central"
-              fill="#b6ffcc"
+              fill="#33ff77"
               fontSize="9"
               fontWeight="bold"
             >
