@@ -2,16 +2,24 @@ import type { CubieState, Move } from './cubeState';
 import { isSolved } from './cubeState';
 import type { PlaybackProgress } from './playbackState';
 import { createPlaybackProgress } from './playbackState';
-import { ANIMATION_CONFIG } from './rotationEngine';
 import { verifySolution } from './solver/solutionVerifier';
+import {
+  DEFAULT_SPEED,
+  getSpeedTiming,
+  isPausedSpeed,
+  normalizeSpeed,
+} from './speedControl';
 
 export interface SolutionPlaybackOptions {
   initialCubies: CubieState[];
   moves: readonly Move[];
   executeMove: (move: Move, index: number) => Promise<CubieState[] | null>;
+  initialSpeed?: number;
   interMoveDelayMs?: number;
+  useDynamicDelay?: boolean;
   onProgress?: (progress: PlaybackProgress) => void;
   onMoveComplete?: (cubies: CubieState[], progress: PlaybackProgress) => void;
+  onPauseChange?: (paused: boolean) => void;
 }
 
 export interface PlaybackRunResult {
@@ -24,18 +32,96 @@ export interface PlaybackRunResult {
 export class SolutionPlayer {
   private playing = false;
   private cancelled = false;
+  private speed = DEFAULT_SPEED;
+  private paused = false;
+  private useDynamicDelay = true;
+  private fixedInterMoveDelayMs = 0;
+
+  private resumeResolver: (() => void) | null = null;
+  private onPauseChangeCallback: ((paused: boolean) => void) | undefined;
+
   private delayTimer: ReturnType<typeof setTimeout> | null = null;
   private delayResolver: (() => void) | null = null;
+  private delayRemainingFraction = 0;
+  private delayTargetMs = 0;
+  private delayStartedAt = 0;
 
   get isPlaying(): boolean {
     return this.playing;
   }
 
+  get isPaused(): boolean {
+    return this.paused;
+  }
+
+  get currentSpeed(): number {
+    return this.speed;
+  }
+
+  setSpeed(nextSpeed: number): void {
+    const normalized = normalizeSpeed(nextSpeed);
+    const wasPaused = this.paused;
+    this.speed = normalized;
+    this.paused = isPausedSpeed(normalized);
+
+    if (!this.playing) {
+      return;
+    }
+
+    if (wasPaused !== this.paused) {
+      this.onPauseChangeCallback?.(this.paused);
+    }
+
+    if (this.paused) {
+      // Pausing during an active inter-move delay freezes remaining delay fraction
+      if (this.delayTimer !== null) {
+        clearTimeout(this.delayTimer);
+        this.delayTimer = null;
+        if (this.delayTargetMs > 0) {
+          const elapsed = Math.max(0, Date.now() - this.delayStartedAt);
+          this.delayRemainingFraction = Math.max(
+            0,
+            this.delayRemainingFraction * (1 - Math.min(1, elapsed / this.delayTargetMs))
+          );
+        }
+      }
+      return;
+    }
+
+    // Resumed or speed changed while active
+    if (this.resumeResolver) {
+      const resolve = this.resumeResolver;
+      this.resumeResolver = null;
+      resolve();
+    }
+
+    if (this.delayResolver) {
+      if (this.delayTimer !== null) {
+        clearTimeout(this.delayTimer);
+        this.delayTimer = null;
+        if (this.delayTargetMs > 0) {
+          const elapsed = Math.max(0, Date.now() - this.delayStartedAt);
+          this.delayRemainingFraction = Math.max(
+            0,
+            this.delayRemainingFraction * (1 - Math.min(1, elapsed / this.delayTargetMs))
+          );
+        }
+      }
+      this.scheduleRemainingDelay();
+    }
+  }
+
   cancel(): void {
     this.cancelled = true;
+    this.paused = false;
     if (this.delayTimer !== null) {
       clearTimeout(this.delayTimer);
       this.delayTimer = null;
+    }
+    if (this.resumeResolver) {
+      const resolve = this.resumeResolver;
+      this.resumeResolver = null;
+      resolve();
     }
     if (this.delayResolver) {
       const resolve = this.delayResolver;
@@ -44,17 +130,67 @@ export class SolutionPlayer {
     }
   }
 
-  private waitDelay(ms: number): Promise<void> {
-    if (ms <= 0 || this.cancelled) {
+  private waitWhilePaused(): Promise<void> {
+    if (!this.paused || this.cancelled) {
       return Promise.resolve();
     }
     return new Promise((resolve) => {
+      this.resumeResolver = resolve;
+    });
+  }
+
+  private getActiveInterMoveDelayMs(): number {
+    if (!this.useDynamicDelay) {
+      return this.fixedInterMoveDelayMs;
+    }
+    const timing = getSpeedTiming(this.speed);
+    return timing.paused ? Infinity : timing.interMoveDelayMs;
+  }
+
+  private scheduleRemainingDelay(): void {
+    if (!this.delayResolver || this.cancelled) {
+      return;
+    }
+    if (this.paused) {
+      return;
+    }
+
+    const targetMs = this.getActiveInterMoveDelayMs();
+    const waitMs = Math.round(targetMs * this.delayRemainingFraction);
+    if (!Number.isFinite(waitMs) || waitMs <= 0) {
+      const resolve = this.delayResolver;
+      this.delayResolver = null;
+      this.delayRemainingFraction = 0;
+      this.delayTargetMs = 0;
+      resolve();
+      return;
+    }
+
+    this.delayTargetMs = waitMs;
+    this.delayStartedAt = Date.now();
+    this.delayTimer = setTimeout(() => {
+      this.delayTimer = null;
+      const resolve = this.delayResolver;
+      this.delayResolver = null;
+      this.delayRemainingFraction = 0;
+      this.delayTargetMs = 0;
+      resolve?.();
+    }, waitMs);
+  }
+
+  private waitInterMoveDelay(): Promise<void> {
+    if (this.cancelled) {
+      return Promise.resolve();
+    }
+    const initialTarget = this.getActiveInterMoveDelayMs();
+    if (initialTarget === 0 && !this.paused) {
+      return Promise.resolve();
+    }
+
+    return new Promise((resolve) => {
+      this.delayRemainingFraction = 1;
       this.delayResolver = resolve;
-      this.delayTimer = setTimeout(() => {
-        this.delayTimer = null;
-        this.delayResolver = null;
-        resolve();
-      }, ms);
+      this.scheduleRemainingDelay();
     });
   }
 
@@ -63,9 +199,12 @@ export class SolutionPlayer {
       initialCubies,
       moves,
       executeMove,
-      interMoveDelayMs = ANIMATION_CONFIG.solveInterMoveDelayMs,
+      initialSpeed = DEFAULT_SPEED,
+      interMoveDelayMs,
+      useDynamicDelay,
       onProgress,
       onMoveComplete,
+      onPauseChange,
     } = options;
 
     if (this.playing) {
@@ -106,12 +245,22 @@ export class SolutionPlayer {
 
     this.playing = true;
     this.cancelled = false;
+    this.speed = normalizeSpeed(initialSpeed);
+    this.paused = isPausedSpeed(this.speed);
+    this.onPauseChangeCallback = onPauseChange;
+    this.useDynamicDelay = useDynamicDelay ?? interMoveDelayMs === undefined;
+    this.fixedInterMoveDelayMs = interMoveDelayMs ?? 0;
 
     let currentCubies = initialCubies;
     let completed = 0;
 
     try {
       onProgress?.(createPlaybackProgress(movesCopy, 0, true));
+
+      if (this.paused) {
+        onPauseChange?.(true);
+        await this.waitWhilePaused();
+      }
 
       for (let i = 0; i < movesCopy.length; i++) {
         if (this.cancelled) {
@@ -122,6 +271,19 @@ export class SolutionPlayer {
             finalCubies: currentCubies,
             progress: cancelledProgress,
           };
+        }
+
+        if (this.paused) {
+          await this.waitWhilePaused();
+          if (this.cancelled) {
+            const cancelledProgress = createPlaybackProgress(movesCopy, completed, false);
+            onProgress?.(cancelledProgress);
+            return {
+              status: 'cancelled',
+              finalCubies: currentCubies,
+              progress: cancelledProgress,
+            };
+          }
         }
 
         const nextCubies = await executeMove(movesCopy[i], i);
@@ -143,8 +305,8 @@ export class SolutionPlayer {
         onMoveComplete?.(currentCubies, progress);
         onProgress?.(progress);
 
-        if (stillPlaying && interMoveDelayMs > 0) {
-          await this.waitDelay(interMoveDelayMs);
+        if (stillPlaying) {
+          await this.waitInterMoveDelay();
         }
       }
 
@@ -156,12 +318,17 @@ export class SolutionPlayer {
       };
     } finally {
       this.playing = false;
+      this.paused = false;
       this.cancelled = false;
+      this.onPauseChangeCallback = undefined;
+      this.resumeResolver = null;
       if (this.delayTimer !== null) {
         clearTimeout(this.delayTimer);
         this.delayTimer = null;
       }
       this.delayResolver = null;
+      this.delayRemainingFraction = 0;
+      this.delayTargetMs = 0;
     }
   }
 }

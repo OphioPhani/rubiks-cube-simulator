@@ -505,6 +505,7 @@ async function runTests(): Promise<void> {
       'Scrambled',
       'Calculating',
       'Solving',
+      'Paused',
       'Solved',
       'Error',
     ];

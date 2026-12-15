@@ -6,6 +6,7 @@ export type CubeAppStatus =
   | 'Scrambled'
   | 'Calculating'
   | 'Solving'
+  | 'Paused'
   | 'Solved'
   | 'Error';
 
@@ -72,4 +73,8 @@ export function canShuffleForStatus(status: CubeAppStatus): boolean {
 
 export function canSolveForStatus(status: CubeAppStatus): boolean {
   return status === 'Scrambled';
+}
+
+export function canAdjustSpeedForStatus(_status: CubeAppStatus): boolean {
+  return true;
 }

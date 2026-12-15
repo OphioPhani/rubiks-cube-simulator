@@ -1,6 +1,6 @@
-import { useRef } from 'react';
+import { memo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { MeshStandardMaterial, Object3D } from 'three';
+import { BoxGeometry, MeshStandardMaterial, Object3D } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Cubie as CubieType, CubieSticker } from '../lib/cube';
 import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE, STICKER_THICKNESS } from '../lib/cube';
@@ -9,6 +9,8 @@ import { cubieTransforms } from '../lib/transformStore';
 interface CubieProps {
   cubie: CubieType;
 }
+
+const cubieBoxGeometry = new BoxGeometry(CUBIE_SIZE, CUBIE_SIZE, CUBIE_SIZE);
 
 const stickerGeometry = new RoundedBoxGeometry(
   STICKER_SIZE,
@@ -39,8 +41,9 @@ function getStickerMaterial(color: string): MeshStandardMaterial {
   return mat;
 }
 
-export function Cubie({ cubie }: CubieProps) {
-  const stickerOffset = CUBIE_SIZE / 2 + 0.005;
+const STICKER_OFFSET = CUBIE_SIZE / 2 + 0.005;
+
+export const Cubie = memo(function Cubie({ cubie }: CubieProps) {
   const groupRef = useRef<Object3D>(null);
 
   useFrame(() => {
@@ -61,18 +64,21 @@ export function Cubie({ cubie }: CubieProps) {
 
   return (
     <group ref={groupRef} position={cubie.position} castShadow receiveShadow>
-      <mesh material={plasticMaterial} castShadow receiveShadow>
-        <boxGeometry args={[CUBIE_SIZE, CUBIE_SIZE, CUBIE_SIZE]} />
-      </mesh>
+      <mesh
+        geometry={cubieBoxGeometry}
+        material={plasticMaterial}
+        castShadow
+        receiveShadow
+      />
       {cubie.stickers.map((sticker: CubieSticker) => (
         <mesh
           key={sticker.color}
           geometry={stickerGeometry}
           material={getStickerMaterial(sticker.color)}
           position={[
-            sticker.offset[0] * stickerOffset,
-            sticker.offset[1] * stickerOffset,
-            sticker.offset[2] * stickerOffset,
+            sticker.offset[0] * STICKER_OFFSET,
+            sticker.offset[1] * STICKER_OFFSET,
+            sticker.offset[2] * STICKER_OFFSET,
           ]}
           rotation={sticker.rotation}
           castShadow
@@ -81,4 +87,4 @@ export function Cubie({ cubie }: CubieProps) {
       ))}
     </group>
   );
-}
+});

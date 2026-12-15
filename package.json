@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "typecheck": "tsc --noEmit",
-    "test": "npx tsx test-solver.ts && npx tsx test-animation.ts",
+    "test": "npx tsx test-solver.ts && npx tsx test-animation.ts && npx tsx test-speed.ts",
     "preview": "vite preview"
   },
   "dependencies": {

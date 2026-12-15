@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -18,23 +19,31 @@ import {
   getMoveDuration,
   type AnimationController,
 } from '../lib/rotationEngine';
+import { getMoveDurationForSpeed } from '../lib/speedControl';
 import { cubieTransforms, syncTransforms } from '../lib/transformStore';
 import { Cubie as CubieComponent } from './Cubie';
+
+export interface AnimateMoveOptions {
+  duration?: number;
+  dynamicSpeed?: boolean;
+}
 
 export interface AnimateMovesOptions {
   duration?: number;
   interMoveDelayMs?: number;
+  dynamicSpeed?: boolean;
 }
 
 export interface RubikCubeHandle {
   animateMove: (
     move: Move,
-    options?: { duration?: number }
+    options?: AnimateMoveOptions
   ) => Promise<CubieState[] | null>;
   animateMoves: (
     moves: Move[],
     options?: AnimateMovesOptions
   ) => Promise<boolean>;
+  setSpeed: (speed: number) => void;
   cancel: () => void;
   reset: () => void;
   setCubies: (next: CubieState[]) => void;
@@ -50,12 +59,16 @@ interface RubikCubeProps {
 interface CubeSceneProps {
   cubies: CubieState[];
   controllerRef: RefObject<AnimationController | null>;
+  speedRef: RefObject<number>;
+  dynamicSpeedRef: RefObject<boolean>;
   onControllerFinished: () => void;
 }
 
 function CubeScene({
   cubies,
   controllerRef,
+  speedRef,
+  dynamicSpeedRef,
   onControllerFinished,
 }: CubeSceneProps) {
   useFrame((_state, delta) => {
@@ -65,7 +78,10 @@ function CubeScene({
     }
 
     const dt = Math.min(delta, 0.05);
-    const finished = controller.update(dt);
+    const finished = dynamicSpeedRef.current
+      ? controller.update(dt, { speed: speedRef.current })
+      : controller.update(dt);
+
     for (const [id, t] of controller.getTransforms()) {
       cubieTransforms.set(id, t);
     }
@@ -77,7 +93,7 @@ function CubeScene({
 
   return (
     <>
-      <ambientLight intensity={0.55} />
+      <ambientLight intensity={0.6} />
       <directionalLight
         position={[6, 10, 8]}
         intensity={1.35}
@@ -86,15 +102,15 @@ function CubeScene({
         shadow-mapSize-height={1024}
       />
       <pointLight position={[-6, 3, -5]} intensity={0.6} />
-      <pointLight position={[0, -5, 4]} intensity={0.25} />
+      <pointLight position={[0, -5, 4]} intensity={0.3} />
       <OrbitControls
         makeDefault
-        target={[0, -0.45, 0]}
+        target={[0, 0, 0]}
         enableDamping
         dampingFactor={0.06}
         rotateSpeed={0.65}
-        minDistance={5}
-        maxDistance={16}
+        minDistance={4.2}
+        maxDistance={14}
         enablePan={false}
       />
       <mesh
@@ -103,7 +119,7 @@ function CubeScene({
         receiveShadow
       >
         <planeGeometry args={[40, 40]} />
-        <meshStandardMaterial color={0x0e0f14} roughness={0.92} metalness={0} />
+        <meshStandardMaterial color={0x030c06} roughness={0.94} metalness={0} />
       </mesh>
       {cubies.map((cubie) => (
         <CubieComponent key={cubie.id} cubie={cubie} />
@@ -112,10 +128,15 @@ function CubeScene({
   );
 }
 
-export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
-  function RubikCube({ cubies, speed, onMoveComplete }, ref) {
+export const RubikCube = memo(
+  forwardRef<RubikCubeHandle, RubikCubeProps>(function RubikCube(
+    { cubies, speed, onMoveComplete },
+    ref
+  ) {
     const [internalCubies, setInternalCubies] = useState<CubieState[]>(cubies);
     const cubiesRef = useRef<CubieState[]>(cubies);
+    const speedRef = useRef<number>(speed);
+    const activeDynamicSpeedRef = useRef<boolean>(false);
 
     const moveQueueRef = useRef(new MoveQueue());
     const controllerRef = useRef<AnimationController | null>(null);
@@ -126,8 +147,13 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
     const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const runTokenRef = useRef(0);
 
-    const speedFactor = speed > 0 ? speed : 1;
-    const defaultDuration = ANIMATION_CONFIG.solveMoveDuration / speedFactor;
+    useEffect(() => {
+      speedRef.current = speed;
+    }, [speed]);
+
+    const setSpeed = useCallback((nextSpeed: number) => {
+      speedRef.current = nextSpeed;
+    }, []);
 
     const clearPendingAborts = useCallback(() => {
       if (delayTimerRef.current !== null) {
@@ -149,6 +175,7 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
       runTokenRef.current++;
       moveQueueRef.current.clear();
       controllerRef.current = null;
+      activeDynamicSpeedRef.current = false;
       clearPendingAborts();
       syncTransforms(cubiesRef.current);
     }, [clearPendingAborts]);
@@ -180,6 +207,7 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
       syncTransforms(result);
       setInternalCubies(result);
       controllerRef.current = null;
+      activeDynamicSpeedRef.current = false;
       onMoveComplete?.(result);
 
       const resolve = resolveMoveRef.current;
@@ -188,12 +216,18 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
     }, [onMoveComplete]);
 
     const executeSingleMove = useCallback(
-      (move: Move, moveDuration: number, token: number): Promise<CubieState[] | null> => {
+      (
+        move: Move,
+        moveDuration: number,
+        dynamicSpeed: boolean,
+        token: number
+      ): Promise<CubieState[] | null> => {
         return new Promise((resolve) => {
           if (runTokenRef.current !== token) {
             resolve(null);
             return;
           }
+          activeDynamicSpeedRef.current = dynamicSpeed;
           const controller = createRotationController(move, cubiesRef.current, {
             duration: moveDuration,
           });
@@ -207,11 +241,14 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
     const animateMove = useCallback(
       (
         move: Move,
-        options?: { duration?: number }
+        options?: AnimateMoveOptions
       ): Promise<CubieState[] | null> => {
         const token = runTokenRef.current;
-        const moveDuration =
-          options?.duration ?? getMoveDuration(move, defaultDuration);
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const fallbackDuration = dynamicSpeed
+          ? getMoveDurationForSpeed(move, speedRef.current)
+          : getMoveDuration(move, ANIMATION_CONFIG.solveMoveDuration);
+        const moveDuration = options?.duration ?? fallbackDuration;
 
         return new Promise((resolve) => {
           let settled = false;
@@ -229,12 +266,19 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
               finish(null);
               return;
             }
-            const result = await executeSingleMove(move, moveDuration, token);
+            const result = await executeSingleMove(
+              move,
+              Number.isFinite(moveDuration)
+                ? moveDuration
+                : ANIMATION_CONFIG.solveMoveDuration,
+              dynamicSpeed,
+              token
+            );
             finish(result);
           });
         });
       },
-      [defaultDuration, executeSingleMove]
+      [executeSingleMove]
     );
 
     const waitInterMoveDelay = useCallback((ms: number, token: number): Promise<boolean> => {
@@ -260,7 +304,8 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
     const animateMoves = useCallback(
       async (moves: Move[], options?: AnimateMovesOptions): Promise<boolean> => {
         const token = runTokenRef.current;
-        const baseDuration = options?.duration ?? defaultDuration;
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const baseDuration = options?.duration ?? ANIMATION_CONFIG.solveMoveDuration;
         const interMoveDelayMs = options?.interMoveDelayMs ?? 0;
 
         for (let i = 0; i < moves.length; i++) {
@@ -268,8 +313,10 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
             return false;
           }
           const move = moves[i];
-          const duration = getMoveDuration(move, baseDuration);
-          const result = await animateMove(move, { duration });
+          const duration = dynamicSpeed
+            ? undefined
+            : getMoveDuration(move, baseDuration);
+          const result = await animateMove(move, { duration, dynamicSpeed });
           if (result === null || runTokenRef.current !== token) {
             return false;
           }
@@ -283,7 +330,7 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
 
         return runTokenRef.current === token;
       },
-      [animateMove, defaultDuration, waitInterMoveDelay]
+      [animateMove, waitInterMoveDelay]
     );
 
     const reset = useCallback(() => {
@@ -296,31 +343,34 @@ export const RubikCube = forwardRef<RubikCubeHandle, RubikCubeProps>(
       () => ({
         animateMove,
         animateMoves,
+        setSpeed,
         cancel,
         reset,
         setCubies,
         getCubies,
       }),
-      [animateMove, animateMoves, cancel, reset, setCubies, getCubies]
+      [animateMove, animateMoves, setSpeed, cancel, reset, setCubies, getCubies]
     );
 
     return (
       <Canvas
-        camera={{ position: [4.8, 3.6, 8.2], fov: 42, near: 0.1, far: 50 }}
+        camera={{ position: [4.1, 3.1, 6.6], fov: 42, near: 0.1, far: 50 }}
         shadows
         gl={{
           antialias: true,
           alpha: true,
           powerPreference: 'high-performance',
         }}
-        className="cube-canvas"
+        className="w-full h-full block touch-none"
       >
         <CubeScene
           cubies={internalCubies}
           controllerRef={controllerRef}
+          speedRef={speedRef}
+          dynamicSpeedRef={activeDynamicSpeedRef}
           onControllerFinished={commitMove}
         />
       </Canvas>
     );
-  }
+  })
 );

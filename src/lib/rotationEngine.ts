@@ -1,17 +1,19 @@
 import type { CubieState, Move, Turn } from './cubeState';
 import { applyMove } from './cubeState';
+import { getRotationAxis, isOnLayer } from './cubeMoves';
 import {
-  getRotationAxis,
-  isOnLayer,
-} from './cubeMoves';
+  DOUBLE_TURN_DURATION_MULTIPLIER,
+  getMoveDurationForSpeed,
+  isPausedSpeed,
+} from './speedControl';
 import * as THREE from 'three';
 
 export const ANIMATION_CONFIG = {
   solveMoveDuration: 0.36,
-  shuffleMoveDuration: 0.14,
-  doubleTurnDurationMultiplier: 1.35,
+  shuffleMoveDuration: 0.13,
+  doubleTurnDurationMultiplier: DOUBLE_TURN_DURATION_MULTIPLIER,
   solveInterMoveDelayMs: 45,
-  shuffleInterMoveDelayMs: 15,
+  shuffleInterMoveDelayMs: 12,
 } as const;
 
 export interface CubieTransform {
@@ -19,9 +21,16 @@ export interface CubieTransform {
   rotation: [number, number, number];
 }
 
+export interface AnimationUpdateOptions {
+  speed?: number;
+  duration?: number;
+}
+
 export interface AnimationController {
   readonly isDone: boolean;
-  update(dt: number): boolean;
+  readonly progress: number;
+  readonly currentAngle: number;
+  update(dt: number, options?: AnimationUpdateOptions): boolean;
   getTransforms(): Map<string, CubieTransform>;
   getResult(): CubieState[];
 }
@@ -53,10 +62,13 @@ export function createRotationController(
   options: RotationEngineOptions = {}
 ): AnimationController {
   const { face, turn } = move;
-  const duration = Math.max(options.duration ?? ANIMATION_CONFIG.solveMoveDuration, 0.001);
+  const initialDuration = Math.max(
+    options.duration ?? ANIMATION_CONFIG.solveMoveDuration,
+    0.001
+  );
   const axisVec = getRotationAxis(face);
   const axis = new THREE.Vector3(...axisVec);
-  const angle = getAnimationAngle(turn);
+  const targetAngle = getAnimationAngle(turn);
 
   const [ax, ay, az] = axisVec;
   const rotComponent = ax !== 0 ? 0 : ay !== 0 ? 1 : 2;
@@ -68,6 +80,10 @@ export function createRotationController(
     face === 'F' ? 1 : face === 'B' ? -1 : 0
   );
 
+  // Reusable scratch math objects to eliminate per-frame heap allocations
+  const scratchQuat = new THREE.Quaternion();
+  const scratchVec = new THREE.Vector3();
+
   const result = applyMove(cubies, move);
   const transforms = new Map<string, CubieTransform>();
 
@@ -78,7 +94,8 @@ export function createRotationController(
     });
   }
 
-  let elapsed = 0;
+  let progress = 0;
+  let currentAngle = 0;
   let done = false;
 
   const ease = (t: number) => t * t * (3 - 2 * t);
@@ -88,19 +105,44 @@ export function createRotationController(
       return done;
     },
 
-    update(dt: number): boolean {
+    get progress() {
+      return progress;
+    },
+
+    get currentAngle() {
+      return currentAngle;
+    },
+
+    update(dt: number, updateOptions?: AnimationUpdateOptions): boolean {
       if (done) {
         return false;
       }
 
-      elapsed += dt;
-      const t = Math.min(elapsed / duration, 1);
-      const eased = ease(t);
-      const currentAngle = angle * eased;
-      const rotQuat = new THREE.Quaternion().setFromAxisAngle(
-        axis,
-        currentAngle
-      );
+      let effectiveDuration: number;
+      if (updateOptions?.speed !== undefined) {
+        if (isPausedSpeed(updateOptions.speed)) {
+          // Genuine pause: freeze at exact current progress & angle without updating transforms
+          return false;
+        }
+        effectiveDuration = Math.max(
+          getMoveDurationForSpeed(move, updateOptions.speed),
+          0.001
+        );
+      } else {
+        effectiveDuration = Math.max(
+          updateOptions?.duration ?? initialDuration,
+          0.001
+        );
+      }
+
+      if (dt <= 0) {
+        return false;
+      }
+
+      progress = Math.min(progress + dt / effectiveDuration, 1);
+      const eased = ease(progress);
+      currentAngle = targetAngle * eased;
+      scratchQuat.setFromAxisAngle(axis, currentAngle);
 
       for (const cubie of cubies) {
         const [x, y, z] = cubie.position;
@@ -108,18 +150,30 @@ export function createRotationController(
           continue;
         }
 
-        const v = new THREE.Vector3(x, y, z);
-        v.sub(pivot).applyQuaternion(rotQuat).add(pivot);
+        scratchVec.set(x, y, z).sub(pivot).applyQuaternion(scratchQuat).add(pivot);
 
-        const position: [number, number, number] = [v.x, v.y, v.z];
-        const rotation: [number, number, number] = [0, 0, 0];
-        rotation[rotComponent] = currentAngle * axisSign;
-
-        transforms.set(cubie.id, { position, rotation });
+        const existing = transforms.get(cubie.id);
+        if (existing) {
+          existing.position[0] = scratchVec.x;
+          existing.position[1] = scratchVec.y;
+          existing.position[2] = scratchVec.z;
+          existing.rotation[0] = 0;
+          existing.rotation[1] = 0;
+          existing.rotation[2] = 0;
+          existing.rotation[rotComponent] = currentAngle * axisSign;
+        } else {
+          const rotation: [number, number, number] = [0, 0, 0];
+          rotation[rotComponent] = currentAngle * axisSign;
+          transforms.set(cubie.id, {
+            position: [scratchVec.x, scratchVec.y, scratchVec.z],
+            rotation,
+          });
+        }
       }
 
-      if (t >= 1) {
+      if (progress >= 1) {
         done = true;
+        currentAngle = targetAngle;
         for (const cubie of result) {
           transforms.set(cubie.id, {
             position: [...cubie.position] as [number, number, number],

@@ -20,18 +20,17 @@
 - [x] Automated solver test suite (`test-solver.ts` — 10/10 passing)
 
 ## Stage 4: Automated 3D Solution Animation
-- [x] Recover and repair `kociemba.ts` + fix rotation angle/axis sign and sticker geometry/orientation
-- [x] Fix R3F `<CubeScene>` `useFrame` placement inside `<Canvas>` and `MoveQueue` lifecycle
-- [x] Implement reusable `playbackState.ts` and `SolutionPlayer` (`solutionPlayer.ts`)
-- [x] Connect `Solve` button: `Scrambled -> Calculating -> Solving -> Solved` with upfront verification
-- [x] Live progress UI: move count, remaining moves, percentage complete, current move, progress bar
-- [x] Consistent button enable/disable rules and rapid-click / unmount / cancellation guards
-- [x] Automated Stage 4 test suite (`test-animation.ts` — 11/11 passing)
-- [x] Enable `@tailwindcss/vite` in `vite.config.ts` and refine camera/Controls framing
-- [x] Verify typecheck, lint, production build, and end-to-end browser playback
+- [x] Recover and repair `kociemba.ts`, rotation engine, sticker geometry/orientation, and R3F `<CubeScene>`
+- [x] Implement `playbackState.ts` and `SolutionPlayer` (`solutionPlayer.ts`)
+- [x] Connect `Solve` button with upfront verification and live move-by-move progress UI
+- [x] Automated Stage 4 playback test suite (`test-animation.ts` — 11/11 passing)
 
-## Stage 5: Dynamic Speed, Pause & Resume (Next)
-- [ ] Enable interactive speed slider (`0.0x` to `5.0x` in `0.5` increments) during playback
-- [ ] Connect speed multiplier dynamically into `RubikCube` / `SolutionPlayer` without resetting cube state
-- [ ] Add Pause / Resume controls (`0x` or explicit Pause button) cleanly preserving move queue & progress
-- [ ] Add automated and E2E tests for dynamic speed changes and pause/resume
+## Stage 5: Dynamic Speed Control, Pause/Resume, Optimization & Codec Tactical UI
+- [x] Centralized `speedControl.ts` (`0.0×` to `5.0×` in `0.5` increments, default `1.0×`, strictly monotonic timings)
+- [x] Dynamic live speed changes mid-rotation and between moves without restarts, skips, or repeats
+- [x] Genuine Pause (`0.0×`) freezing exact rotation angle, move index, queue, and elapsed timer, and seamless Resume (`> 0`)
+- [x] Rendering & memory optimizations: shared `BoxGeometry`/`RoundedBoxGeometry`/materials, `React.memo` on `Cubie` and `RubikCube`, zero per-frame scratch allocations
+- [x] Metal Gear Solid Codec tactical radar UI redesign (`Share Tech Mono`, `#010603`/`#33ff77`/`#b6ffcc`/`#ffb000` palette, corner brackets, CRT overlays, radar reticle, waveform footer, calibration slider)
+- [x] Accessibility & responsive layout (keyboard-operable slider, `focus-visible` outlines, `aria-valuetext`, reduced-motion CSS support, desktop & mobile `390×844` verified)
+- [x] Automated Stage 5 speed-control test suite (`test-speed.ts`)
+- [x] Final typecheck, lint, production build, browser E2E verification, documentation, and Git commit

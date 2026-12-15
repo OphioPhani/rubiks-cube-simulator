@@ -1,53 +1,30 @@
-# Developer Handoff — Stage 4 Complete
+# Developer Handoff — Stage 5 Complete (Final Release Baseline)
 
-**Project**: 3D Rubik's Cube Simulator (`/home/phani-chandra/Desktop/rubixcubewebsite`)  
-**Current Milestone**: Stage 4 (Automated 3D Solution Animation) — **Complete & Verified**  
-**Next Milestone**: Stage 5 (Dynamic Speed Slider `0–5x` in `0.5` steps, Pause & Resume)
-
----
-
-## 1. Recovery Summary (From OpenCode Session `ses_da9cda16affeJ211fhVuug6Cih`)
-
-Work was resumed from the interrupted OpenCode session where a script intended for `src/components/Controls.tsx` had accidentally overwritten `src/lib/solver/kociemba.ts`, leaving Stage 4 partially wired and several underlying runtime/build bugs unresolved:
-
-1. **Recovered & Fixed Kociemba Solver (`src/lib/solver/kociemba.ts`)**:
-   - Restored `kociemba.ts` and fixed the pre-existing Phase 1/Phase 2 IDA* search:
-     - Phase 1 now uses lazily built `coMove`, `eoMove`, and `udMove` transition tables with `coPrune`, `eoPrune`, `udPrune` targeting `co === 0 && eo === 0 && ud === 494` (G1 subgroup).
-     - Phase 2 searches `P2_MOVES` (`U, U2, U', D, D2, D', R2, L2, F2, B2`) using `cpPrune` and `epPrune` targeting solved permutation `(0, 0)`, with canonical opposite-face pruning and seam move simplification (`simplifyMoveSequence`).
-2. **Fixed Logical Stickers & 3D Geometry (`src/lib/cubeState.ts`, `src/components/Cubie.tsx`, `src/types/three-examples.d.ts`)**:
-   - Initialized and updated sticker rotations using `FACE_ROTATIONS[face]` instead of `[0, 0, 0]` / accumulating Euler drift.
-   - Fixed `RoundedBoxGeometry` constructor arguments `(width, height, depth, segments, radius)` (`segments = 3`, `radius = 0.015`) and shared cached sticker/plastic materials across cubies so moves do not leak GPU materials.
-3. **Fixed Rotation Engine (`src/lib/rotationEngine.ts`)**:
-   - Added centralized `ANIMATION_CONFIG` and `getAnimationAngle(turn)` (`1 -> -π/2`, `2 -> -π`, `3 -> +π/2`) so clockwise turns animate 90° smoothly rather than 270° backwards.
-   - Multiplied local Euler rotation by `axisSign` (`+1` for `U/F/R`, `-1` for `D/B/L`) so cubies spin in the same direction as their orbital motion, and snapped final transforms to exact integers.
-4. **Fixed R3F Lifecycle & `MoveQueue` (`src/components/RubikCube.tsx`, `src/lib/moveQueue.ts`)**:
-   - Moved `useFrame`, lighting, `OrbitControls`, floor plane (`rotation={[-Math.PI / 2, 0, 0]}`), and cubie rendering into `<CubeScene>` inside `<Canvas>`.
-   - Removed the `useEffect` that cleared `MoveQueue` on every `internalCubies` update; added generation-based cancellation in `MoveQueue` and `runTokenRef` in `RubikCube` so `cancel()`, `setCubies()`, and unmount never leave dangling promises or clobber new runs.
-   - Adjusted camera framing (`position: [4.8, 3.6, 8.2]`, `fov: 42`, `OrbitControls target={[0, -0.45, 0]}`) so the cube sits unobstructed above the Controls dock.
-5. **Implemented Sequential Solution Playback & UI (`src/lib/playbackState.ts`, `src/lib/solutionPlayer.ts`, `src/App.tsx`, `src/components/Header.tsx`, `src/components/Controls.tsx`, `index.html`)**:
-   - Created `playbackState.ts` (`CubeAppStatus`, `PlaybackProgress`, `canShuffleForStatus`, `canSolveForStatus`) and `SolutionPlayer` (`solutionPlayer.ts`) with upfront `verifySolution()`, non-overlapping sequential execution, progress callbacks, and safe cancellation.
-   - Fixed module Web Worker instantiation (`{ type: 'module' }`) in `App.tsx` with inline fallback and `busyRef` / `unmountedRef` guards.
-   - Added `Solving` to `Header.tsx`, compact progress bar + move counter + notation panels to `Controls.tsx`, and enabled `@tailwindcss/vite` in `vite.config.ts`.
+**Project**: `CODEC // RUBIK'S CUBE SIMULATION SYSTEM` (`/home/phani-chandra/Desktop/rubixcubewebsite`)  
+**Stage**: Stage 5 (Dynamic Speed Control, Genuine Pause/Resume, Performance Optimization & Metal Gear Solid Codec UI Redesign) — **Complete & Verified**
 
 ---
 
-## 2. Verification Results (Post-Final Edit)
+## 1. Stage 5 & Codec UI Architecture Summary
 
-| Check | Command | Result |
-|---|---|---|
-| TypeScript | `npx tsc --noEmit` | **Passed** (0 errors) |
-| Linter | `npm run lint` (`oxlint`) | **Passed** (0 errors, 0 warnings across 28 files) |
-| Production Build | `npm run build` (`tsc -b && vite build`) | **Passed** (`dist/assets/solverWorker-*.js`, CSS `18.78 kB`, JS `3,245.49 kB`) |
-| Stage 3 Solver Tests | `npx tsx test-solver.ts` | **Passed** (`10 passed, 0 failed`) |
-| Stage 4 Animation Tests | `npx tsx test-animation.ts` | **Passed** (`11 passed, 0 failed`) |
-| Browser E2E (`http://localhost:5173/`) | Shuffle → Scrambled → Calculating → Solving → Solved + Orbit | **Passed** (0 console/page errors, visible progress bar, flush stickers, unobstructed solved cube) |
+1. **Centralized Speed Calibration (`src/lib/speedControl.ts`)**:
+   - Defines `MIN_SPEED = 0`, `MAX_SPEED = 5`, `SPEED_STEP = 0.5`, `DEFAULT_SPEED = 1`, `SPEED_VALUES` (11 stops), `normalizeSpeed`, `isPausedSpeed`, `getSpeedLabel`, `getSpeedTiming`, and `getMoveDurationForSpeed` (`1.3×` multiplier for double turns).
+2. **Zero-Allocation Rotation Engine & Genuine Pause (`src/lib/rotationEngine.ts`)**:
+   - `createRotationController` tracks normalized `progress` (`0..1`) and `currentAngle`, reuses scratch `THREE.Vector3`/`THREE.Quaternion` instances per move, and freezes in place without updating transforms when `update(dt, { speed: 0 })` is called.
+3. **Speed-Reactive Sequential Player (`src/lib/solutionPlayer.ts`, `src/lib/playbackState.ts`)**:
+   - Added `'Paused'` to `CubeAppStatus` and `canAdjustSpeedForStatus`.
+   - `SolutionPlayer` exposes live `setSpeed()`, `isPaused`, `waitWhilePaused()`, and a single-timer `waitInterMoveDelay()` that freezes/resumes remaining delay fractions cleanly without skipping, repeating, or leaking timers.
+4. **3D Render & Memoization Optimizations (`src/components/Cubie.tsx`, `src/components/RubikCube.tsx`)**:
+   - Shared single `BoxGeometry`, `RoundedBoxGeometry`, plastic material, and 6 cached sticker materials across all 27 cubies.
+   - Wrapped `Cubie` and `RubikCube` in `React.memo` so 100ms elapsed-timer ticks in `App.tsx` never re-render Three.js objects.
+   - `RubikCube` uses `speedRef` inside `<CubeScene>`'s `useFrame` so dynamic speed updates apply immediately to the active face rotation.
+5. **Metal Gear Solid Codec Tactical Radar UI (`src/index.css`, `src/components/codec/*`, `Header.tsx`, `Controls.tsx`, `App.tsx`, `index.html`)**:
+   - Faithfully adapted the Codec design language from `/home/phani-chandra/Desktop/Projects/FINAL ATTENDANCE CALCULATOR` (read-only reference): `#010603` black void, `#04120a`/`#071a0e` panels, `#33ff77`/`#b6ffcc` phosphor green, `#ffb000` amber pause/warnings, `#ff3b3b` errors, `Share Tech Mono`, `.codec-corner` brackets, subtle CRT scanlines/vignette, `TacticalRadarBackdrop` reticle, `WaveformDisplay` footer, and `.codec-slider` tactical calibration control.
+   - Preserved all 6 authentic Rubik's Cube sticker colors unmodified.
 
 ---
 
-## 3. Stage 5 Entry Points
+## 2. Deployment Readiness Notes
 
-To implement Stage 5 without rewriting Stage 4 infrastructure:
-
-- **Speed Slider UI**: `src/components/Controls.tsx` already renders `<input type="range" min="0" max="5" step="0.5" value={speed} ... />` (currently `disabled`). Remove `disabled` and update the `(Stage 5)` label.
-- **Timing & Duration**: `src/lib/rotationEngine.ts` exposes `ANIMATION_CONFIG` and `getMoveDuration()`. Keep a live `speedRef` inside `RubikCube` / `App` so changes to `speed` affect the next move (or scale `dt` in `CubeScene`'s `useFrame`, pausing when `speed === 0`).
-- **Pause / Resume**: `src/lib/solutionPlayer.ts` (`SolutionPlayer`) owns the sequential loop and inter-move timer — add `pause()` / `resume()` gates there and expose `Paused` status in `src/lib/playbackState.ts` and `src/components/Header.tsx`.
+- **Secrets & Environment**: Pure client-side static Vite SPA + module Web Worker (`dist/`). Contains zero API keys, credentials, or `.env` secrets.
+- **Production Bundle**: Built via `npm run build` into `dist/` (`index.html`, `assets/solverWorker-*.js`, `assets/index-*.css`, `assets/index-*.js`), ready for any static host (Vercel, Netlify, Cloudflare Pages, GitHub Pages).
