@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { RotateCcw } from 'lucide-react';
 import {
   subscribeCubeOrientation,
   type AxisProjection,
@@ -11,7 +12,13 @@ function formatSignedAngle(deg: number): string {
   return `${sign}${Math.abs(rounded).toFixed(1).padStart(5, '0')}°`;
 }
 
-export function OrientationHud({ active = false }: { active?: boolean }) {
+export function OrientationHud({
+  active = false,
+  onResetCamera,
+}: {
+  active?: boolean;
+  onResetCamera?: () => void;
+}) {
   const xReadoutRef = useRef<HTMLSpanElement>(null);
   const yReadoutRef = useRef<HTMLSpanElement>(null);
   const zReadoutRef = useRef<HTMLSpanElement>(null);
@@ -131,13 +138,11 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
   }, []);
 
   return (
-    <div
-      className="pointer-events-none absolute inset-0 overflow-hidden"
-      aria-hidden
-    >
+    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
       {/* Subtle tactical background grid */}
       <div
         className="absolute inset-0 opacity-25"
+        aria-hidden
         style={{
           backgroundImage:
             'linear-gradient(rgba(51,255,119,0.14) 1px, transparent 1px), linear-gradient(90deg, rgba(51,255,119,0.14) 1px, transparent 1px)',
@@ -198,29 +203,45 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
         </div>
       </div>
 
-      {/* Top-right: Azimuth & Elevation telemetry */}
-      <div
-        className="absolute right-2.5 top-2 border border-codec-green/25 bg-black/70 px-2.5 py-1.5 text-right"
-        data-testid="orientation-azm-elv"
-      >
-        <div className="text-[9px] tracking-[0.2em] text-codec-green/60">
-          ORBIT // ZOOM ENABLED
-        </div>
-        <div className="mt-0.5 flex items-center justify-end gap-2 text-[10px] sm:text-[11px] tracking-[0.12em] tabular-nums">
-          <span>
-            <span className="text-codec-green/60">AZM </span>
-            <span ref={azmReadoutRef} className="text-codec-bright">
-              +031.8°
+      {/* Top-right: Azimuth & Elevation telemetry + Neutral POV Reset */}
+      <div className="absolute right-2.5 top-2 flex flex-col items-end gap-1.5">
+        <div
+          className="border border-codec-green/25 bg-black/70 px-2.5 py-1.5 text-right"
+          data-testid="orientation-azm-elv"
+        >
+          <div className="text-[9px] tracking-[0.2em] text-codec-green/60">
+            ORBIT // ZOOM ENABLED
+          </div>
+          <div className="mt-0.5 flex items-center justify-end gap-2 text-[10px] sm:text-[11px] tracking-[0.12em] tabular-nums">
+            <span>
+              <span className="text-codec-green/60">AZM </span>
+              <span ref={azmReadoutRef} className="text-codec-bright">
+                +031.8°
+              </span>
             </span>
-          </span>
-          <span className="text-codec-green/35">·</span>
-          <span>
-            <span className="text-codec-green/60">ELV </span>
-            <span ref={elvReadoutRef} className="text-codec-bright">
-              +022.1°
+            <span className="text-codec-green/35">·</span>
+            <span>
+              <span className="text-codec-green/60">ELV </span>
+              <span ref={elvReadoutRef} className="text-codec-bright">
+                +022.1°
+              </span>
             </span>
-          </span>
+          </div>
         </div>
+
+        {onResetCamera && (
+          <button
+            type="button"
+            onClick={onResetCamera}
+            data-testid="reset-camera-btn"
+            title="Reset camera to neutral POV (R)"
+            aria-label="Reset camera to neutral POV"
+            className="codec-btn pointer-events-auto inline-flex items-center gap-1.5 bg-black/80 px-2.5 py-1 text-[10px] tracking-[0.18em]"
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span>RESET CAM</span>
+          </button>
+        )}
       </div>
 
       {/* Bottom-left: Live 3D XYZ Axis Gimbal */}

@@ -13,6 +13,7 @@ import {
 export interface SolutionPlaybackOptions {
   initialCubies: CubieState[];
   moves: readonly Move[];
+  startIndex?: number;
   executeMove: (move: Move, index: number) => Promise<CubieState[] | null>;
   initialSpeed?: number;
   interMoveDelayMs?: number;
@@ -32,6 +33,7 @@ export interface PlaybackRunResult {
 export class SolutionPlayer {
   private playing = false;
   private cancelled = false;
+  private runId = 0;
   private speed = DEFAULT_SPEED;
   private paused = false;
   private useDynamicDelay = true;
@@ -112,12 +114,17 @@ export class SolutionPlayer {
   }
 
   cancel(): void {
+    this.runId++;
+    this.playing = false;
     this.cancelled = true;
     this.paused = false;
+    this.onPauseChangeCallback = undefined;
     if (this.delayTimer !== null) {
       clearTimeout(this.delayTimer);
       this.delayTimer = null;
     }
+    this.delayRemainingFraction = 0;
+    this.delayTargetMs = 0;
     if (this.resumeResolver) {
       const resolve = this.resumeResolver;
       this.resumeResolver = null;
@@ -198,6 +205,7 @@ export class SolutionPlayer {
     const {
       initialCubies,
       moves,
+      startIndex = 0,
       executeMove,
       initialSpeed = DEFAULT_SPEED,
       interMoveDelayMs,
@@ -218,23 +226,25 @@ export class SolutionPlayer {
     }
 
     const movesCopy = moves.map((m) => ({ ...m }));
-    const verification = verifySolution(initialCubies, movesCopy);
+    const clampedStart = Math.max(0, Math.min(startIndex, movesCopy.length));
+    const suffixMoves = movesCopy.slice(clampedStart);
+    const verification = verifySolution(initialCubies, suffixMoves);
     if (!verification.verified) {
-      const progress = createPlaybackProgress(movesCopy, 0, false);
+      const progress = createPlaybackProgress(movesCopy, clampedStart, false);
       return {
         status: 'invalid',
         finalCubies: initialCubies,
         progress,
         error:
           verification.error ??
-          (movesCopy.length === 0
+          (suffixMoves.length === 0
             ? 'Empty solution cannot solve a scrambled cube'
             : 'Solution failed verification'),
       };
     }
 
-    if (movesCopy.length === 0 && isSolved(initialCubies)) {
-      const doneProgress = createPlaybackProgress([], 0, false);
+    if (suffixMoves.length === 0 && isSolved(initialCubies)) {
+      const doneProgress = createPlaybackProgress(movesCopy, movesCopy.length, false);
       onProgress?.(doneProgress);
       return {
         status: 'completed',
@@ -243,6 +253,7 @@ export class SolutionPlayer {
       };
     }
 
+    const myRunId = ++this.runId;
     this.playing = true;
     this.cancelled = false;
     this.speed = normalizeSpeed(initialSpeed);
@@ -252,18 +263,18 @@ export class SolutionPlayer {
     this.fixedInterMoveDelayMs = interMoveDelayMs ?? 0;
 
     let currentCubies = initialCubies;
-    let completed = 0;
+    let completed = clampedStart;
 
     try {
-      onProgress?.(createPlaybackProgress(movesCopy, 0, true));
+      onProgress?.(createPlaybackProgress(movesCopy, completed, true));
 
       if (this.paused) {
         onPauseChange?.(true);
         await this.waitWhilePaused();
       }
 
-      for (let i = 0; i < movesCopy.length; i++) {
-        if (this.cancelled) {
+      for (let i = clampedStart; i < movesCopy.length; i++) {
+        if (this.cancelled || this.runId !== myRunId) {
           const cancelledProgress = createPlaybackProgress(movesCopy, completed, false);
           onProgress?.(cancelledProgress);
           return {
@@ -275,7 +286,7 @@ export class SolutionPlayer {
 
         if (this.paused) {
           await this.waitWhilePaused();
-          if (this.cancelled) {
+          if (this.cancelled || this.runId !== myRunId) {
             const cancelledProgress = createPlaybackProgress(movesCopy, completed, false);
             onProgress?.(cancelledProgress);
             return {
@@ -287,7 +298,7 @@ export class SolutionPlayer {
         }
 
         const nextCubies = await executeMove(movesCopy[i], i);
-        if (this.cancelled || nextCubies === null) {
+        if (this.cancelled || this.runId !== myRunId || nextCubies === null) {
           const cancelledProgress = createPlaybackProgress(movesCopy, completed, false);
           onProgress?.(cancelledProgress);
           return {
@@ -317,18 +328,20 @@ export class SolutionPlayer {
         progress: finalProgress,
       };
     } finally {
-      this.playing = false;
-      this.paused = false;
-      this.cancelled = false;
-      this.onPauseChangeCallback = undefined;
-      this.resumeResolver = null;
-      if (this.delayTimer !== null) {
-        clearTimeout(this.delayTimer);
-        this.delayTimer = null;
+      if (this.runId === myRunId) {
+        this.playing = false;
+        this.paused = false;
+        this.cancelled = false;
+        this.onPauseChangeCallback = undefined;
+        this.resumeResolver = null;
+        if (this.delayTimer !== null) {
+          clearTimeout(this.delayTimer);
+          this.delayTimer = null;
+        }
+        this.delayResolver = null;
+        this.delayRemainingFraction = 0;
+        this.delayTargetMs = 0;
       }
-      this.delayResolver = null;
-      this.delayRemainingFraction = 0;
-      this.delayTargetMs = 0;
     }
   }
 }

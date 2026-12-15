@@ -6,11 +6,12 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ComponentRef,
   type RefObject,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Quaternion, Vector3 } from 'three';
+import { Quaternion, Vector3, type Camera } from 'three';
 import type { CubieState, Move } from '../lib/cubeState';
 import { createSolvedCubeState } from '../lib/cubeState';
 import { MoveQueue } from '../lib/moveQueue';
@@ -40,6 +41,9 @@ export interface AnimateMovesOptions {
   dynamicSpeed?: boolean;
 }
 
+const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
+const DEFAULT_CAMERA_TARGET: [number, number, number] = [0, 0, 0];
+
 export interface RubikCubeHandle {
   animateMove: (
     move: Move,
@@ -50,6 +54,7 @@ export interface RubikCubeHandle {
     options?: AnimateMovesOptions
   ) => Promise<boolean>;
   setSpeed: (speed: number) => void;
+  resetCamera: () => void;
   cancel: () => void;
   reset: () => void;
   setCubies: (next: CubieState[]) => void;
@@ -65,12 +70,23 @@ interface RubikCubeProps {
 interface CubeSceneProps {
   cubies: CubieState[];
   controllerRef: RefObject<AnimationController | null>;
+  controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   onControllerFinished: () => void;
 }
 
 const RAD2DEG = 180 / Math.PI;
+
+const cameraResetState = {
+  active: false,
+  elapsed: 0,
+  duration: 0.45,
+  startPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+  startTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+  endPos: new Vector3(...DEFAULT_CAMERA_POSITION),
+  endTarget: new Vector3(...DEFAULT_CAMERA_TARGET),
+};
 
 const orientationScratch = {
   invQuat: new Quaternion(),
@@ -92,11 +108,38 @@ const orientationScratch = {
 function CubeScene({
   cubies,
   controllerRef,
+  controlsRef,
   speedRef,
   dynamicSpeedRef,
   onControllerFinished,
 }: CubeSceneProps) {
   useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+
+    if (cameraResetState.active) {
+      cameraResetState.elapsed += dt;
+      const t = Math.min(cameraResetState.elapsed / cameraResetState.duration, 1);
+      const eased = 1 - Math.pow(1 - t, 3);
+      state.camera.position.lerpVectors(
+        cameraResetState.startPos,
+        cameraResetState.endPos,
+        eased
+      );
+      if (controlsRef.current) {
+        controlsRef.current.target.lerpVectors(
+          cameraResetState.startTarget,
+          cameraResetState.endTarget,
+          eased
+        );
+        controlsRef.current.update();
+      } else {
+        state.camera.lookAt(cameraResetState.endTarget);
+      }
+      if (t >= 1) {
+        cameraResetState.active = false;
+      }
+    }
+
     // Publish singularity-free camera-relative cube orientation without React re-renders
     const { invQuat, vecX, vecY, vecZ, snapshot } = orientationScratch;
     invQuat.copy(state.camera.quaternion).invert();
@@ -133,7 +176,6 @@ function CubeScene({
       return;
     }
 
-    const dt = Math.min(delta, 0.05);
     const finished = dynamicSpeedRef.current
       ? controller.update(dt, { speed: speedRef.current })
       : controller.update(dt);
@@ -161,8 +203,12 @@ function CubeScene({
       <directionalLight position={[-7, -4, -6]} intensity={0.85} />
       <directionalLight position={[-6, 6, 4]} intensity={0.4} />
       <OrbitControls
+        ref={controlsRef}
         makeDefault
-        target={[0, 0, 0]}
+        target={DEFAULT_CAMERA_TARGET}
+        onStart={() => {
+          cameraResetState.active = false;
+        }}
         enableDamping
         dampingFactor={0.06}
         rotateSpeed={0.65}
@@ -192,6 +238,8 @@ export const RubikCube = memo(
 
     const moveQueueRef = useRef(new MoveQueue());
     const controllerRef = useRef<AnimationController | null>(null);
+    const cameraRef = useRef<Camera | null>(null);
+    const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
     const resolveMoveRef = useRef<((result: CubieState[] | null) => void) | null>(
       null
     );
@@ -235,9 +283,25 @@ export const RubikCube = memo(
     useEffect(() => {
       syncTransforms(cubiesRef.current);
       return () => {
+        cameraResetState.active = false;
         cancel();
       };
     }, [cancel]);
+
+    const resetCamera = useCallback(() => {
+      if (cameraRef.current) {
+        cameraResetState.startPos.copy(cameraRef.current.position);
+      } else {
+        cameraResetState.startPos.copy(cameraResetState.endPos);
+      }
+      if (controlsRef.current) {
+        cameraResetState.startTarget.copy(controlsRef.current.target);
+      } else {
+        cameraResetState.startTarget.copy(cameraResetState.endTarget);
+      }
+      cameraResetState.elapsed = 0;
+      cameraResetState.active = true;
+    }, []);
 
     const setCubies = useCallback(
       (next: CubieState[]) => {
@@ -396,17 +460,30 @@ export const RubikCube = memo(
         animateMove,
         animateMoves,
         setSpeed,
+        resetCamera,
         cancel,
         reset,
         setCubies,
         getCubies,
       }),
-      [animateMove, animateMoves, setSpeed, cancel, reset, setCubies, getCubies]
+      [
+        animateMove,
+        animateMoves,
+        setSpeed,
+        resetCamera,
+        cancel,
+        reset,
+        setCubies,
+        getCubies,
+      ]
     );
 
     return (
       <Canvas
-        camera={{ position: [4.9, 3.6, 7.9], fov: 42, near: 0.1, far: 50 }}
+        camera={{ position: DEFAULT_CAMERA_POSITION, fov: 42, near: 0.1, far: 50 }}
+        onCreated={({ camera }) => {
+          cameraRef.current = camera;
+        }}
         shadows
         gl={{
           antialias: true,
@@ -418,6 +495,7 @@ export const RubikCube = memo(
         <CubeScene
           cubies={internalCubies}
           controllerRef={controllerRef}
+          controlsRef={controlsRef}
           speedRef={speedRef}
           dynamicSpeedRef={activeDynamicSpeedRef}
           onControllerFinished={commitMove}
