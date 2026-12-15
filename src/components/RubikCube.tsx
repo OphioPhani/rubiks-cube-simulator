@@ -26,6 +26,7 @@ import {
 } from '../lib/rotationEngine';
 import { getMoveDurationForSpeed } from '../lib/speedControl';
 import { cubieTransforms, syncTransforms } from '../lib/transformStore';
+import { AxisRings3D } from './AxisRings3D';
 import { Cubie as CubieComponent } from './Cubie';
 
 export interface AnimateMoveOptions {
@@ -162,13 +163,16 @@ function CubeScene({
         enableDamping
         dampingFactor={0.06}
         rotateSpeed={0.65}
-        minDistance={4.2}
-        maxDistance={14}
+        minDistance={4.8}
+        maxDistance={15}
         enablePan={false}
       />
-      {cubies.map((cubie) => (
-        <CubieComponent key={cubie.id} cubie={cubie} />
-      ))}
+      <group name="rubik-cube-root">
+        {cubies.map((cubie) => (
+          <CubieComponent key={cubie.id} cubie={cubie} />
+        ))}
+        <AxisRings3D />
+      </group>
     </>
   );
 }
@@ -399,7 +403,7 @@ export const RubikCube = memo(
 
     return (
       <Canvas
-        camera={{ position: [4.1, 3.1, 6.6], fov: 42, near: 0.1, far: 50 }}
+        camera={{ position: [4.7, 3.5, 7.6], fov: 42, near: 0.1, far: 50 }}
         shadows
         gl={{
           antialias: true,

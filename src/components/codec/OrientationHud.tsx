@@ -5,36 +5,6 @@ import {
   type CubeOrientationSnapshot,
 } from '../../lib/orientationStore';
 
-const AZIMUTH_TICKS = Array.from({ length: 36 }, (_, i) => {
-  const deg = i * 10;
-  const rad = ((deg - 90) * Math.PI) / 180;
-  const rOuter = 228;
-  const isCardinal = deg % 90 === 0;
-  const isMajor = deg % 30 === 0;
-  const rInner = isCardinal ? 212 : isMajor ? 218 : 223;
-  return {
-    x1: 250 + Math.cos(rad) * rOuter,
-    y1: 250 + Math.sin(rad) * rOuter,
-    x2: 250 + Math.cos(rad) * rInner,
-    y2: 250 + Math.sin(rad) * rInner,
-    isCardinal,
-    isMajor,
-  };
-});
-
-const ELEVATION_TICKS = [-60, -30, 0, 30, 60].map((deg) => {
-  const rad = (-deg * Math.PI) / 180;
-  const rOuter = 204;
-  const rInner = deg === 0 ? 191 : 196;
-  return {
-    x1: 250 + Math.cos(rad) * rOuter,
-    y1: 250 + Math.sin(rad) * rOuter,
-    x2: 250 + Math.cos(rad) * rInner,
-    y2: 250 + Math.sin(rad) * rInner,
-    zero: deg === 0,
-  };
-});
-
 function formatSignedAngle(deg: number): string {
   const rounded = Math.abs(deg) < 0.05 ? 0 : deg;
   const sign = rounded >= 0 ? '+' : '-';
@@ -42,14 +12,6 @@ function formatSignedAngle(deg: number): string {
 }
 
 export function OrientationHud({ active = false }: { active?: boolean }) {
-  const azimuthRingRef = useRef<SVGGElement>(null);
-  const horizonEllipseRef = useRef<SVGEllipseElement>(null);
-  const elevMarkerRef = useRef<SVGCircleElement>(null);
-
-  const pipXGroupRef = useRef<SVGGElement>(null);
-  const pipYGroupRef = useRef<SVGGElement>(null);
-  const pipZGroupRef = useRef<SVGGElement>(null);
-
   const xReadoutRef = useRef<HTMLSpanElement>(null);
   const yReadoutRef = useRef<HTMLSpanElement>(null);
   const zReadoutRef = useRef<HTMLSpanElement>(null);
@@ -72,24 +34,23 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
   const gimbalZLabelRef = useRef<SVGTextElement>(null);
 
   useEffect(() => {
-    const updatePip = (
-      group: SVGGElement | null,
-      axis: AxisProjection
+    const updateAxisReadout = (
+      el: HTMLSpanElement | null,
+      deg: number
     ) => {
-      if (!group) return;
-      const mag = Math.hypot(axis.x, axis.y);
-      if (mag < 0.04) {
-        group.setAttribute('opacity', '0.15');
-        group.setAttribute('transform', 'translate(250, 250)');
-        return;
+      if (!el) return;
+      const isPositive = Math.abs(deg) < 0.05 || deg >= 0;
+      el.textContent = formatSignedAngle(deg);
+      el.dataset.sign = isPositive ? 'positive' : 'negative';
+      if (isPositive) {
+        el.style.color = '#33ff77';
+        el.classList.remove('phosphor-red');
+        el.classList.add('phosphor-dim');
+      } else {
+        el.style.color = '#ef4444';
+        el.classList.remove('phosphor-dim');
+        el.classList.add('phosphor-red');
       }
-      const nx = axis.x / mag;
-      const ny = -axis.y / mag;
-      const px = 250 + nx * 184;
-      const py = 250 + ny * 184;
-      const depthOpacity = 0.35 + 0.65 * ((axis.z + 1) / 2);
-      group.setAttribute('opacity', depthOpacity.toFixed(2));
-      group.setAttribute('transform', `translate(${px.toFixed(1)}, ${py.toFixed(1)})`);
     };
 
     const updateGimbalAxis = (
@@ -97,7 +58,8 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       negLine: SVGLineElement | null,
       dot: SVGCircleElement | null,
       label: SVGTextElement | null,
-      axis: AxisProjection
+      axis: AxisProjection,
+      deg: number
     ) => {
       const cx = 44;
       const cy = 44;
@@ -108,11 +70,16 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       const ny = cy + axis.y * (radius * 0.55);
       const lx = cx + axis.x * (radius + 9);
       const ly = cy - axis.y * (radius + 9);
-      const opacity = (0.35 + 0.65 * ((axis.z + 1) / 2)).toFixed(2);
+      const opacity = (0.4 + 0.6 * ((axis.z + 1) / 2)).toFixed(2);
+
+      const isPositive = Math.abs(deg) < 0.05 || deg >= 0;
+      const strokeColor = isPositive ? '#22c55e' : '#ef4444';
+      const tipColor = isPositive ? '#b6ffcc' : '#fca5a5';
 
       if (line) {
         line.setAttribute('x2', px.toFixed(1));
         line.setAttribute('y2', py.toFixed(1));
+        line.setAttribute('stroke', strokeColor);
         line.setAttribute('opacity', opacity);
       }
       if (negLine) {
@@ -122,25 +89,22 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
       if (dot) {
         dot.setAttribute('cx', px.toFixed(1));
         dot.setAttribute('cy', py.toFixed(1));
+        dot.setAttribute('fill', tipColor);
         dot.setAttribute('opacity', opacity);
       }
       if (label) {
         label.setAttribute('x', lx.toFixed(1));
         label.setAttribute('y', ly.toFixed(1));
+        label.setAttribute('fill', tipColor);
         label.setAttribute('opacity', opacity);
       }
     };
 
     const applyOrientation = (snap: Readonly<CubeOrientationSnapshot>) => {
-      if (xReadoutRef.current) {
-        xReadoutRef.current.textContent = formatSignedAngle(snap.xDeg);
-      }
-      if (yReadoutRef.current) {
-        yReadoutRef.current.textContent = formatSignedAngle(snap.yDeg);
-      }
-      if (zReadoutRef.current) {
-        zReadoutRef.current.textContent = formatSignedAngle(snap.zDeg);
-      }
+      updateAxisReadout(xReadoutRef.current, snap.xDeg);
+      updateAxisReadout(yReadoutRef.current, snap.yDeg);
+      updateAxisReadout(zReadoutRef.current, snap.zDeg);
+
       if (azmReadoutRef.current) {
         azmReadoutRef.current.textContent = formatSignedAngle(snap.azimuthDeg);
       }
@@ -148,56 +112,29 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
         elvReadoutRef.current.textContent = formatSignedAngle(snap.elevationDeg);
       }
 
-      if (azimuthRingRef.current) {
-        azimuthRingRef.current.setAttribute(
-          'transform',
-          `rotate(${(-snap.azimuthDeg).toFixed(2)} 250 250)`
-        );
-      }
-
-      if (horizonEllipseRef.current) {
-        const elevRad = (snap.elevationDeg * Math.PI) / 180;
-        const ry = Math.max(8, Math.abs(Math.sin(elevRad)) * 184);
-        horizonEllipseRef.current.setAttribute('ry', ry.toFixed(1));
-        horizonEllipseRef.current.setAttribute(
-          'transform',
-          `rotate(${snap.zDeg.toFixed(2)} 250 250)`
-        );
-      }
-
-      if (elevMarkerRef.current) {
-        const clampedElv = Math.max(-75, Math.min(75, snap.elevationDeg));
-        const rad = (-clampedElv * Math.PI) / 180;
-        const mx = 250 + Math.cos(rad) * 204;
-        const my = 250 + Math.sin(rad) * 204;
-        elevMarkerRef.current.setAttribute('cx', mx.toFixed(1));
-        elevMarkerRef.current.setAttribute('cy', my.toFixed(1));
-      }
-
-      updatePip(pipXGroupRef.current, snap.axisX);
-      updatePip(pipYGroupRef.current, snap.axisY);
-      updatePip(pipZGroupRef.current, snap.axisZ);
-
       updateGimbalAxis(
         gimbalXLineRef.current,
         gimbalXNegLineRef.current,
         gimbalXDotRef.current,
         gimbalXLabelRef.current,
-        snap.axisX
+        snap.axisX,
+        snap.xDeg
       );
       updateGimbalAxis(
         gimbalYLineRef.current,
         gimbalYNegLineRef.current,
         gimbalYDotRef.current,
         gimbalYLabelRef.current,
-        snap.axisY
+        snap.axisY,
+        snap.yDeg
       );
       updateGimbalAxis(
         gimbalZLineRef.current,
         gimbalZNegLineRef.current,
         gimbalZDotRef.current,
         gimbalZLabelRef.current,
-        snap.axisZ
+        snap.axisZ,
+        snap.zDeg
       );
     };
 
@@ -219,197 +156,54 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
         }}
       />
 
-      {/* Dynamic circular orientation gauge */}
-      <svg
-        viewBox="0 0 500 500"
-        className="absolute left-1/2 top-1/2 h-[88%] w-[88%] max-h-[520px] max-w-[520px] -translate-x-1/2 -translate-y-1/2 opacity-75"
-      >
-        {/* Fixed outer boundary & top azimuth index */}
-        <circle
-          cx="250"
-          cy="250"
-          r="228"
-          fill="none"
-          stroke="rgba(51,255,119,0.16)"
-          strokeWidth="1"
-          strokeDasharray="3 5"
-        />
-        <polygon points="250,18 245,10 255,10" fill="#33ff77" opacity="0.85" />
-
-        {/* Rotating Azimuth Ring */}
-        <g ref={azimuthRingRef}>
-          {AZIMUTH_TICKS.map((t, idx) => (
-            <line
-              key={idx}
-              x1={t.x1}
-              y1={t.y1}
-              x2={t.x2}
-              y2={t.y2}
-              stroke={
-                t.isCardinal
-                  ? 'rgba(182,255,204,0.75)'
-                  : t.isMajor
-                    ? 'rgba(51,255,119,0.45)'
-                    : 'rgba(51,255,119,0.2)'
-              }
-              strokeWidth={t.isCardinal ? 1.8 : 1}
-            />
-          ))}
-          <text
-            x="250"
-            y="206"
-            textAnchor="middle"
-            fill="rgba(182,255,204,0.72)"
-            fontSize="9"
-            letterSpacing="1.5"
-          >
-            0°
-          </text>
-          <text
-            x="456"
-            y="253"
-            textAnchor="middle"
-            fill="rgba(51,255,119,0.62)"
-            fontSize="9"
-            letterSpacing="1"
-          >
-            +90°
-          </text>
-          <text
-            x="250"
-            y="456"
-            textAnchor="middle"
-            fill="rgba(51,255,119,0.62)"
-            fontSize="9"
-            letterSpacing="1"
-          >
-            ±180°
-          </text>
-          <text
-            x="44"
-            y="253"
-            textAnchor="middle"
-            fill="rgba(51,255,119,0.62)"
-            fontSize="9"
-            letterSpacing="1"
-          >
-            -90°
-          </text>
-        </g>
-
-        {/* Orbit radius ring & dynamic tilted perspective horizon ellipse */}
-        <circle
-          cx="250"
-          cy="250"
-          r="184"
-          fill="none"
-          stroke="rgba(51,255,119,0.12)"
-          strokeWidth="1"
-        />
-        <ellipse
-          ref={horizonEllipseRef}
-          cx="250"
-          cy="250"
-          rx="184"
-          ry="68"
-          fill="none"
-          stroke="rgba(51,255,119,0.28)"
-          strokeWidth="1"
-          strokeDasharray="4 4"
-        />
-
-        {/* Right-side elevation arc (-75° to +75°) */}
-        <path
-          d="M 302.8 53.0 A 204 204 0 0 1 302.8 447.0"
-          fill="none"
-          stroke="rgba(51,255,119,0.22)"
-          strokeWidth="1"
-        />
-        {ELEVATION_TICKS.map((t, idx) => (
-          <line
-            key={idx}
-            x1={t.x1}
-            y1={t.y1}
-            x2={t.x2}
-            y2={t.y2}
-            stroke={t.zero ? 'rgba(182,255,204,0.7)' : 'rgba(51,255,119,0.4)'}
-            strokeWidth={t.zero ? 1.6 : 1}
-          />
-        ))}
-        <circle
-          ref={elevMarkerRef}
-          cx="454"
-          cy="250"
-          r="3.5"
-          fill="#b6ffcc"
-          stroke="#010603"
-          strokeWidth="1"
-        />
-
-        {/* Live 3D-projected perimeter axis pips (+X, +Y, +Z) */}
-        <g ref={pipXGroupRef} transform="translate(434, 250)">
-          <circle r="8" fill="rgba(4,18,10,0.9)" stroke="#33ff77" strokeWidth="1.2" />
-          <text
-            y="3"
-            textAnchor="middle"
-            fill="#b6ffcc"
-            fontSize="9"
-            fontWeight="bold"
-          >
-            X
-          </text>
-        </g>
-        <g ref={pipYGroupRef} transform="translate(250, 66)">
-          <circle r="8" fill="rgba(4,18,10,0.9)" stroke="#33ff77" strokeWidth="1.2" />
-          <text
-            y="3"
-            textAnchor="middle"
-            fill="#b6ffcc"
-            fontSize="9"
-            fontWeight="bold"
-          >
-            Y
-          </text>
-        </g>
-        <g ref={pipZGroupRef} transform="translate(380, 380)">
-          <circle r="8" fill="rgba(4,18,10,0.9)" stroke="#33ff77" strokeWidth="1.2" />
-          <text
-            y="3"
-            textAnchor="middle"
-            fill="#b6ffcc"
-            fontSize="9"
-            fontWeight="bold"
-          >
-            Z
-          </text>
-        </g>
-      </svg>
-
-      {/* Top-left: Live X, Y, Z Euler orientation angles */}
+      {/* Top-left: Live X, Y, Z Euler orientation angles (Green >= 0°, Red < 0°) */}
       <div
-        className="absolute left-2.5 top-2 border border-codec-green/30 bg-black/75 px-2 py-1.5 backdrop-blur-[2px]"
+        className="absolute left-2.5 top-2 border border-codec-green/30 bg-black/75 px-2.5 py-1.5 backdrop-blur-[2px]"
         data-testid="orientation-xyz"
       >
-        <div className="text-[9px] tracking-[0.2em] text-codec-green/60">
-          ORIENTATION // XYZ
+        <div className="flex items-center justify-between gap-3 text-[9px] tracking-[0.2em] text-codec-green/60">
+          <span>ORIENTATION // XYZ</span>
+          <span className="hidden sm:inline tracking-[0.14em]">
+            <span className="text-[#22c55e]">+POS</span>{' '}
+            <span className="text-codec-green/40">/</span>{' '}
+            <span className="text-[#ef4444]">-NEG</span>
+          </span>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] sm:text-[11px] tracking-[0.12em] tabular-nums">
           <span>
             <span className="text-codec-green/60">X </span>
-            <span ref={xReadoutRef} className="text-codec-bright phosphor-dim">
-              -22.5°
+            <span
+              ref={xReadoutRef}
+              data-axis="X"
+              data-sign="negative"
+              className="phosphor-red"
+              style={{ color: '#ef4444' }}
+            >
+              -022.5°
             </span>
           </span>
           <span>
             <span className="text-codec-green/60">Y </span>
-            <span ref={yReadoutRef} className="text-codec-bright phosphor-dim">
-              +31.8°
+            <span
+              ref={yReadoutRef}
+              data-axis="Y"
+              data-sign="positive"
+              className="phosphor-dim"
+              style={{ color: '#33ff77' }}
+            >
+              +031.8°
             </span>
           </span>
           <span>
             <span className="text-codec-green/60">Z </span>
-            <span ref={zReadoutRef} className="text-codec-bright phosphor-dim">
-              +11.7°
+            <span
+              ref={zReadoutRef}
+              data-axis="Z"
+              data-sign="positive"
+              className="phosphor-dim"
+              style={{ color: '#33ff77' }}
+            >
+              +011.7°
             </span>
           </span>
         </div>
@@ -417,7 +211,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
 
       {/* Top-right: Azimuth & Elevation telemetry */}
       <div
-        className="absolute right-2.5 top-2 border border-codec-green/25 bg-black/70 px-2 py-1.5 text-right"
+        className="absolute right-2.5 top-2 border border-codec-green/25 bg-black/70 px-2.5 py-1.5 text-right"
         data-testid="orientation-azm-elv"
       >
         <div className="text-[9px] tracking-[0.2em] text-codec-green/60">
@@ -427,14 +221,14 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
           <span>
             <span className="text-codec-green/60">AZM </span>
             <span ref={azmReadoutRef} className="text-codec-bright">
-              +31.8°
+              +031.8°
             </span>
           </span>
           <span className="text-codec-green/35">·</span>
           <span>
             <span className="text-codec-green/60">ELV </span>
             <span ref={elvReadoutRef} className="text-codec-bright">
-              +22.1°
+              +022.1°
             </span>
           </span>
         </div>
@@ -490,7 +284,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="70"
               y2="44"
-              stroke="#33ff77"
+              stroke="#22c55e"
               strokeWidth="1.6"
             />
             <line
@@ -499,7 +293,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="44"
               y2="18"
-              stroke="#33ff77"
+              stroke="#22c55e"
               strokeWidth="1.6"
             />
             <line
@@ -508,7 +302,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               y1="44"
               x2="58"
               y2="58"
-              stroke="#33ff77"
+              stroke="#22c55e"
               strokeWidth="1.6"
             />
 
@@ -555,7 +349,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
           </svg>
         </div>
         <div className="hidden pb-1 text-[9px] tracking-[0.2em] text-codec-green/45 sm:block">
-          XYZ AXIS GIMBAL
+          3D AXIS RINGS ACTIVE
           <br />
           TRK.MODE: KOCIEMBA-2P
         </div>
