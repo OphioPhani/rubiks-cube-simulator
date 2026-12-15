@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BufferAttribute,
@@ -6,13 +6,10 @@ import {
   CanvasTexture,
   Color,
   DoubleSide,
-  Group,
   LineBasicMaterial,
-  LineSegments,
   Mesh,
   MeshBasicMaterial,
   SphereGeometry,
-  Sprite,
   SpriteMaterial,
   TorusGeometry,
 } from 'three';
@@ -32,49 +29,73 @@ interface RingSpec {
 const RING_SPECS: RingSpec[] = [
   {
     axis: 'X',
-    radius: 2.68,
+    radius: 2.72,
     rotation: [0, Math.PI / 2, 0],
-    labelPos: [3.14, 0, 0],
-    stemStart: [2.68, 0, 0],
-    stemEnd: [2.98, 0, 0],
+    labelPos: [3.24, 0, 0],
+    stemStart: [2.81, 0, 0],
+    stemEnd: [3.08, 0, 0],
   },
   {
     axis: 'Y',
-    radius: 2.75,
+    radius: 2.82,
     rotation: [-Math.PI / 2, 0, 0],
-    labelPos: [0, 3.14, 0],
-    stemStart: [0, 2.75, 0],
-    stemEnd: [0, 2.98, 0],
+    labelPos: [0, 3.24, 0],
+    stemStart: [0, 2.91, 0],
+    stemEnd: [0, 3.08, 0],
   },
   {
     axis: 'Z',
-    radius: 2.82,
+    radius: 2.92,
     rotation: [0, 0, 0],
-    labelPos: [0, 0, 3.14],
-    stemStart: [0, 0, 2.82],
-    stemEnd: [0, 0, 2.98],
+    labelPos: [0, 0, 3.24],
+    stemStart: [0, 0, 3.01],
+    stemEnd: [0, 0, 3.08],
   },
 ];
 
 const ARC_SEGMENTS = 72;
-const ARC_HALF_WIDTH = 0.032;
+const ARC_CENTER_OFFSET = -0.032;
+const ARC_HALF_WIDTH = 0.016;
 const DEG2RAD = Math.PI / 180;
+
 const POSITIVE_COLOR = new Color('#22c55e');
 const NEGATIVE_COLOR = new Color('#ef4444');
 const GUIDE_COLOR = new Color('#1fd65c');
 const ORIGIN_PIP_COLOR = new Color('#b6ffcc');
 
-interface RingHandle {
+interface RingResource {
   axis: AxisKey;
-  radius: number;
-  prevDeg: number;
+  arcRadius: number;
+  rotation: [number, number, number];
+  labelPos: [number, number, number];
+  baseGeo: TorusGeometry;
+  baseMat: MeshBasicMaterial;
+  tickGeo: BufferGeometry;
+  arcGeo: BufferGeometry;
   positions: Float32Array;
   posAttr: BufferAttribute;
-  arcGeo: BufferGeometry;
   arcMat: MeshBasicMaterial;
-  tipMesh: Mesh;
   tipMat: MeshBasicMaterial;
+  tipMesh: Mesh;
+  stemGeo: BufferGeometry;
+  labelTexture: CanvasTexture;
+  spriteMat: SpriteMaterial;
 }
+
+interface AxisRingBundle {
+  rings: RingResource[];
+  originGeo: SphereGeometry;
+  originMat: MeshBasicMaterial;
+  tickMat: LineBasicMaterial;
+  stemMat: LineBasicMaterial;
+  tipGeo: SphereGeometry;
+  dispose: () => void;
+}
+
+const lastRingState = new WeakMap<
+  RingResource,
+  { deg: number; positive: boolean }
+>();
 
 function noopRaycast(): void {
   // Non-interactive visual guide; never intercepts pointer events
@@ -87,8 +108,9 @@ function createTickGeometry(radius: number): BufferGeometry {
     const rad = (i / tickCount) * Math.PI * 2;
     const isMajor = i % 6 === 0;
     const isMedium = i % 3 === 0;
-    const inner = radius - (isMajor ? 0.075 : isMedium ? 0.05 : 0.03);
-    const outer = radius + (isMajor ? 0.075 : isMedium ? 0.05 : 0.03);
+    // Placed strictly outside the base torus (radius + 0.018 .. radius + 0.088)
+    const inner = radius + 0.018;
+    const outer = radius + (isMajor ? 0.088 : isMedium ? 0.068 : 0.052);
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
     const base = i * 6;
@@ -127,41 +149,6 @@ function createArcGeometry(): {
   return { geo, positions, posAttr };
 }
 
-function updateArcBuffer(handle: RingHandle, angleDeg: number): void {
-  const { radius, positions, posAttr, arcGeo, arcMat, tipMesh, tipMat } = handle;
-  const isPositive = angleDeg >= 0;
-  const targetColor = isPositive ? POSITIVE_COLOR : NEGATIVE_COLOR;
-  arcMat.color.copy(targetColor);
-  tipMat.color.copy(targetColor);
-
-  const angleRad = angleDeg * DEG2RAD;
-  tipMesh.position.set(radius * Math.cos(angleRad), radius * Math.sin(angleRad), 0);
-
-  if (Math.abs(angleDeg) < 0.25) {
-    arcGeo.setDrawRange(0, 0);
-    return;
-  }
-
-  const inner = radius - ARC_HALF_WIDTH;
-  const outer = radius + ARC_HALF_WIDTH;
-
-  for (let i = 0; i <= ARC_SEGMENTS; i++) {
-    const theta = (i / ARC_SEGMENTS) * angleRad;
-    const cos = Math.cos(theta);
-    const sin = Math.sin(theta);
-    const idx = i * 6;
-    positions[idx] = inner * cos;
-    positions[idx + 1] = inner * sin;
-    positions[idx + 2] = 0;
-    positions[idx + 3] = outer * cos;
-    positions[idx + 4] = outer * sin;
-    positions[idx + 5] = 0;
-  }
-
-  posAttr.needsUpdate = true;
-  arcGeo.setDrawRange(0, ARC_SEGMENTS * 6);
-}
-
 function createAxisLabelTexture(axis: AxisKey): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 96;
@@ -188,188 +175,280 @@ function createAxisLabelTexture(axis: AxisKey): CanvasTexture {
   return texture;
 }
 
-const ringHandles: RingHandle[] = [];
+function writeArcGeometry(
+  ring: RingResource,
+  angleDeg: number,
+  isPositive: boolean
+): void {
+  const { arcRadius, positions, posAttr, arcGeo, arcMat, tipMesh, tipMat } = ring;
+  const targetColor = isPositive ? POSITIVE_COLOR : NEGATIVE_COLOR;
+  arcMat.color.copy(targetColor);
+  tipMat.color.copy(targetColor);
 
-export const AxisRings3D = memo(function AxisRings3D() {
-  const rootRef = useRef<Group>(null);
+  const angleRad = angleDeg * DEG2RAD;
+  tipMesh.position.set(
+    arcRadius * Math.cos(angleRad),
+    arcRadius * Math.sin(angleRad),
+    0
+  );
 
-  useEffect(() => {
-    const container = rootRef.current;
-    if (!container) return;
+  if (Math.abs(angleDeg) < 0.5) {
+    arcGeo.setDrawRange(0, 0);
+    return;
+  }
 
-    const disposables: { dispose: () => void }[] = [];
-    const createdGroups: Group[] = [];
-    const handles: RingHandle[] = [];
+  const inner = arcRadius - ARC_HALF_WIDTH;
+  const outer = arcRadius + ARC_HALF_WIDTH;
 
-    const tipGeo = new SphereGeometry(0.052, 12, 12);
-    const originGeo = new SphereGeometry(0.032, 10, 10);
-    const originMat = new MeshBasicMaterial({
-      color: ORIGIN_PIP_COLOR,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const tickMat = new LineBasicMaterial({
+  for (let i = 0; i <= ARC_SEGMENTS; i++) {
+    const theta = (i / ARC_SEGMENTS) * angleRad;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    const idx = i * 6;
+    positions[idx] = inner * cos;
+    positions[idx + 1] = inner * sin;
+    positions[idx + 2] = 0;
+    positions[idx + 3] = outer * cos;
+    positions[idx + 4] = outer * sin;
+    positions[idx + 5] = 0;
+  }
+
+  posAttr.needsUpdate = true;
+  arcGeo.setDrawRange(0, ARC_SEGMENTS * 6);
+}
+
+function syncRingArc(
+  ring: RingResource,
+  angleDeg: number,
+  isPositive: boolean
+): void {
+  const prev = lastRingState.get(ring);
+  if (
+    prev &&
+    prev.positive === isPositive &&
+    Math.abs(angleDeg - prev.deg) <= 0.1
+  ) {
+    return;
+  }
+
+  writeArcGeometry(ring, angleDeg, isPositive);
+  lastRingState.set(ring, { deg: angleDeg, positive: isPositive });
+}
+
+function createAxisRingBundle(): AxisRingBundle {
+  const disposables: { dispose: () => void }[] = [];
+
+  const tipGeo = new SphereGeometry(0.048, 12, 12);
+  const originGeo = new SphereGeometry(0.028, 10, 10);
+  const originMat = new MeshBasicMaterial({
+    color: ORIGIN_PIP_COLOR,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+  });
+  const tickMat = new LineBasicMaterial({
+    color: GUIDE_COLOR,
+    transparent: true,
+    opacity: 0.45,
+    depthWrite: false,
+  });
+  const stemMat = new LineBasicMaterial({
+    color: ORIGIN_PIP_COLOR,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  disposables.push(tipGeo, originGeo, originMat, tickMat, stemMat);
+
+  const initial = getCubeOrientation();
+  const rings: RingResource[] = [];
+
+  for (const spec of RING_SPECS) {
+    const arcRadius = spec.radius + ARC_CENTER_OFFSET;
+
+    const baseGeo = new TorusGeometry(spec.radius, 0.009, 8, 96);
+    const baseMat = new MeshBasicMaterial({
       color: GUIDE_COLOR,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.3,
       depthWrite: false,
     });
-    const stemMat = new LineBasicMaterial({
-      color: ORIGIN_PIP_COLOR,
+    const tickGeo = createTickGeometry(spec.radius);
+
+    const { geo: arcGeo, positions, posAttr } = createArcGeometry();
+    const arcMat = new MeshBasicMaterial({
+      color: POSITIVE_COLOR,
+      side: DoubleSide,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    const tipMat = new MeshBasicMaterial({
+      color: POSITIVE_COLOR,
+      transparent: true,
+      opacity: 0.98,
       depthWrite: false,
     });
-    disposables.push(tipGeo, originGeo, originMat, tickMat, stemMat);
+    const tipMesh = new Mesh(tipGeo, tipMat);
+    tipMesh.renderOrder = 4;
+    tipMesh.raycast = noopRaycast;
 
-    const initial = getCubeOrientation();
+    const stemGeo = new BufferGeometry();
+    stemGeo.setAttribute(
+      'position',
+      new BufferAttribute(
+        new Float32Array([...spec.stemStart, ...spec.stemEnd]),
+        3
+      )
+    );
 
-    for (const spec of RING_SPECS) {
-      const ringGroup = new Group();
-      ringGroup.name = `axis-ring-${spec.axis.toLowerCase()}`;
-      ringGroup.rotation.set(...spec.rotation);
+    const labelTexture = createAxisLabelTexture(spec.axis);
+    const spriteMat = new SpriteMaterial({
+      map: labelTexture,
+      transparent: true,
+      depthWrite: false,
+    });
 
-      // Base circular guide ring
-      const baseGeo = new TorusGeometry(spec.radius, 0.01, 8, 96);
-      const baseMat = new MeshBasicMaterial({
-        color: GUIDE_COLOR,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-      });
-      const baseMesh = new Mesh(baseGeo, baseMat);
-      baseMesh.raycast = noopRaycast;
-      ringGroup.add(baseMesh);
-      disposables.push(baseGeo, baseMat);
+    disposables.push(
+      baseGeo,
+      baseMat,
+      tickGeo,
+      arcGeo,
+      arcMat,
+      tipMat,
+      stemGeo,
+      labelTexture,
+      spriteMat
+    );
 
-      // Degree tick marks
-      const tickGeo = createTickGeometry(spec.radius);
-      const tickLines = new LineSegments(tickGeo, tickMat);
-      tickLines.raycast = noopRaycast;
-      ringGroup.add(tickLines);
-      disposables.push(tickGeo);
+    const ring: RingResource = {
+      axis: spec.axis,
+      arcRadius,
+      rotation: spec.rotation,
+      labelPos: spec.labelPos,
+      baseGeo,
+      baseMat,
+      tickGeo,
+      arcGeo,
+      positions,
+      posAttr,
+      arcMat,
+      tipMat,
+      tipMesh,
+      stemGeo,
+      labelTexture,
+      spriteMat,
+    };
 
-      // 0° origin reference pip
-      const originMesh = new Mesh(originGeo, originMat);
-      originMesh.position.set(spec.radius, 0, 0);
-      originMesh.raycast = noopRaycast;
-      ringGroup.add(originMesh);
+    const deg =
+      spec.axis === 'X'
+        ? initial.xDeg
+        : spec.axis === 'Y'
+          ? initial.yDeg
+          : initial.zDeg;
+    const positive =
+      spec.axis === 'X'
+        ? initial.xPositive
+        : spec.axis === 'Y'
+          ? initial.yPositive
+          : initial.zPositive;
+    syncRingArc(ring, deg, positive);
+    rings.push(ring);
+  }
 
-      // Dynamic angle ribbon arc
-      const { geo: arcGeo, positions, posAttr } = createArcGeometry();
-      const arcMat = new MeshBasicMaterial({
-        color: POSITIVE_COLOR,
-        side: DoubleSide,
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-      });
-      const arcMesh = new Mesh(arcGeo, arcMat);
-      arcMesh.frustumCulled = false;
-      arcMesh.raycast = noopRaycast;
-      ringGroup.add(arcMesh);
-      disposables.push(arcGeo, arcMat);
-
-      // Live tip marker at end of angle arc
-      const tipMat = new MeshBasicMaterial({
-        color: POSITIVE_COLOR,
-        transparent: true,
-        opacity: 0.98,
-        depthWrite: false,
-      });
-      const tipMesh = new Mesh(tipGeo, tipMat);
-      tipMesh.raycast = noopRaycast;
-      ringGroup.add(tipMesh);
-      disposables.push(tipMat);
-
-      container.add(ringGroup);
-      createdGroups.push(ringGroup);
-
-      const handle: RingHandle = {
-        axis: spec.axis,
-        radius: spec.radius,
-        prevDeg: Number.NaN,
-        positions,
-        posAttr,
-        arcGeo,
-        arcMat,
-        tipMesh,
-        tipMat,
-      };
-      const initialDeg =
-        spec.axis === 'X'
-          ? initial.xDeg
-          : spec.axis === 'Y'
-            ? initial.yDeg
-            : initial.zDeg;
-      updateArcBuffer(handle, initialDeg);
-      handle.prevDeg = initialDeg;
-      handles.push(handle);
-
-      // World-space stem + camera-facing X / Y / Z badge sprite
-      const markerGroup = new Group();
-      const stemGeo = new BufferGeometry();
-      stemGeo.setAttribute(
-        'position',
-        new BufferAttribute(
-          new Float32Array([...spec.stemStart, ...spec.stemEnd]),
-          3
-        )
-      );
-      const stemLine = new LineSegments(stemGeo, stemMat);
-      stemLine.raycast = noopRaycast;
-      markerGroup.add(stemLine);
-      disposables.push(stemGeo);
-
-      const labelTexture = createAxisLabelTexture(spec.axis);
-      const spriteMat = new SpriteMaterial({
-        map: labelTexture,
-        transparent: true,
-        depthWrite: false,
-      });
-      const sprite = new Sprite(spriteMat);
-      sprite.position.set(...spec.labelPos);
-      sprite.scale.set(0.38, 0.38, 0.38);
-      sprite.raycast = noopRaycast;
-      markerGroup.add(sprite);
-      disposables.push(labelTexture, spriteMat);
-
-      container.add(markerGroup);
-      createdGroups.push(markerGroup);
-    }
-
-    ringHandles.length = 0;
-    ringHandles.push(...handles);
-
-    return () => {
-      ringHandles.length = 0;
-      for (const grp of createdGroups) {
-        container.remove(grp);
-      }
+  return {
+    rings,
+    originGeo,
+    originMat,
+    tickMat,
+    stemMat,
+    tipGeo,
+    dispose: () => {
       for (const item of disposables) {
         item.dispose();
       }
+    },
+  };
+}
+
+export const AxisRings3D = memo(function AxisRings3D() {
+  const bundle = useMemo(() => createAxisRingBundle(), []);
+
+  useEffect(() => {
+    return () => {
+      bundle.dispose();
     };
-  }, []);
+  }, [bundle]);
 
   useFrame(() => {
-    if (ringHandles.length === 0) return;
-
     const snap = getCubeOrientation();
-    for (const handle of ringHandles) {
-      const deg =
-        handle.axis === 'X'
-          ? snap.xDeg
-          : handle.axis === 'Y'
-            ? snap.yDeg
-            : snap.zDeg;
-      if (Math.abs(deg - handle.prevDeg) > 0.05) {
-        updateArcBuffer(handle, deg);
-        handle.prevDeg = deg;
+    for (const ring of bundle.rings) {
+      if (ring.axis === 'X') {
+        syncRingArc(ring, snap.xDeg, snap.xPositive);
+      } else if (ring.axis === 'Y') {
+        syncRingArc(ring, snap.yDeg, snap.yPositive);
+      } else {
+        syncRingArc(ring, snap.zDeg, snap.zPositive);
       }
     }
   });
 
-  return <group ref={rootRef} name="cube-axis-rings" />;
+  return (
+    <group name="cube-axis-rings">
+      {bundle.rings.map((ring) => (
+        <group key={ring.axis}>
+          <group
+            name={`axis-ring-${ring.axis.toLowerCase()}`}
+            rotation={ring.rotation}
+          >
+            <mesh
+              geometry={ring.baseGeo}
+              material={ring.baseMat}
+              renderOrder={1}
+              raycast={noopRaycast}
+            />
+            <lineSegments
+              geometry={ring.tickGeo}
+              material={bundle.tickMat}
+              renderOrder={2}
+              raycast={noopRaycast}
+            />
+            <mesh
+              geometry={ring.arcGeo}
+              material={ring.arcMat}
+              renderOrder={3}
+              frustumCulled={false}
+              raycast={noopRaycast}
+            />
+            <mesh
+              geometry={bundle.originGeo}
+              material={bundle.originMat}
+              position={[ring.arcRadius, 0, 0]}
+              renderOrder={4}
+              raycast={noopRaycast}
+            />
+            <primitive object={ring.tipMesh} />
+          </group>
+
+          <lineSegments
+            geometry={ring.stemGeo}
+            material={bundle.stemMat}
+            renderOrder={5}
+            raycast={noopRaycast}
+          />
+          <sprite
+            material={ring.spriteMat}
+            position={ring.labelPos}
+            scale={[0.38, 0.38, 0.38]}
+            renderOrder={5}
+            raycast={noopRaycast}
+          />
+        </group>
+      ))}
+    </group>
+  );
 });

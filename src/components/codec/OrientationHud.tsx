@@ -36,10 +36,10 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
   useEffect(() => {
     const updateAxisReadout = (
       el: HTMLSpanElement | null,
-      deg: number
+      deg: number,
+      isPositive: boolean
     ) => {
       if (!el) return;
-      const isPositive = Math.abs(deg) < 0.05 || deg >= 0;
       el.textContent = formatSignedAngle(deg);
       el.dataset.sign = isPositive ? 'positive' : 'negative';
       if (isPositive) {
@@ -93,9 +93,9 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
     };
 
     const applyOrientation = (snap: Readonly<CubeOrientationSnapshot>) => {
-      updateAxisReadout(xReadoutRef.current, snap.xDeg);
-      updateAxisReadout(yReadoutRef.current, snap.yDeg);
-      updateAxisReadout(zReadoutRef.current, snap.zDeg);
+      updateAxisReadout(xReadoutRef.current, snap.xDeg, snap.xPositive);
+      updateAxisReadout(yReadoutRef.current, snap.yDeg, snap.yPositive);
+      updateAxisReadout(zReadoutRef.current, snap.zDeg, snap.zPositive);
 
       if (azmReadoutRef.current) {
         azmReadoutRef.current.textContent = formatSignedAngle(snap.azimuthDeg);
@@ -164,11 +164,11 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
             <span
               ref={xReadoutRef}
               data-axis="X"
-              data-sign="negative"
-              className="phosphor-red"
-              style={{ color: '#ef4444' }}
+              data-sign="positive"
+              className="phosphor-dim"
+              style={{ color: '#33ff77' }}
             >
-              -022.5°
+              +021.3°
             </span>
           </span>
           <span>
@@ -176,11 +176,11 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
             <span
               ref={yReadoutRef}
               data-axis="Y"
-              data-sign="positive"
-              className="phosphor-dim"
-              style={{ color: '#33ff77' }}
+              data-sign="negative"
+              className="phosphor-red"
+              style={{ color: '#ef4444' }}
             >
-              +031.8°
+              -031.8°
             </span>
           </span>
           <span>
@@ -192,7 +192,7 @@ export function OrientationHud({ active = false }: { active?: boolean }) {
               className="phosphor-dim"
               style={{ color: '#33ff77' }}
             >
-              +011.7°
+              +014.3°
             </span>
           </span>
         </div>

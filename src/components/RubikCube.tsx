@@ -10,13 +10,13 @@ import {
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Euler, Quaternion, Vector3 } from 'three';
+import { Quaternion, Vector3 } from 'three';
 import type { CubieState, Move } from '../lib/cubeState';
 import { createSolvedCubeState } from '../lib/cubeState';
 import { MoveQueue } from '../lib/moveQueue';
 import {
   updateCubeOrientation,
-  type CubeOrientationSnapshot,
+  type RawCubeOrientationInput,
 } from '../lib/orientationStore';
 import {
   ANIMATION_CONFIG,
@@ -74,7 +74,6 @@ const RAD2DEG = 180 / Math.PI;
 
 const orientationScratch = {
   invQuat: new Quaternion(),
-  euler: new Euler(0, 0, 0, 'XYZ'),
   vecX: new Vector3(),
   vecY: new Vector3(),
   vecZ: new Vector3(),
@@ -87,7 +86,7 @@ const orientationScratch = {
     axisX: { x: 1, y: 0, z: 0 },
     axisY: { x: 0, y: 1, z: 0 },
     axisZ: { x: 0, y: 0, z: 1 },
-  } satisfies CubeOrientationSnapshot,
+  } satisfies RawCubeOrientationInput,
 };
 
 function CubeScene({
@@ -98,23 +97,26 @@ function CubeScene({
   onControllerFinished,
 }: CubeSceneProps) {
   useFrame((state, delta) => {
-    // Publish live camera-relative cube orientation without React re-renders
-    const { invQuat, euler, vecX, vecY, vecZ, snapshot } = orientationScratch;
+    // Publish singularity-free camera-relative cube orientation without React re-renders
+    const { invQuat, vecX, vecY, vecZ, snapshot } = orientationScratch;
     invQuat.copy(state.camera.quaternion).invert();
-    euler.setFromQuaternion(invQuat, 'XYZ');
 
     const camPos = state.camera.position;
     const dist = Math.hypot(camPos.x, camPos.y, camPos.z) || 1;
-    snapshot.xDeg = euler.x * RAD2DEG;
-    snapshot.yDeg = euler.y * RAD2DEG;
-    snapshot.zDeg = euler.z * RAD2DEG;
-    snapshot.azimuthDeg = Math.atan2(camPos.x, camPos.z) * RAD2DEG;
-    snapshot.elevationDeg =
+    const azimuthDeg = Math.atan2(camPos.x, camPos.z) * RAD2DEG;
+    const elevationDeg =
       Math.asin(Math.max(-1, Math.min(1, camPos.y / dist))) * RAD2DEG;
 
     vecX.set(1, 0, 0).applyQuaternion(invQuat);
     vecY.set(0, 1, 0).applyQuaternion(invQuat);
     vecZ.set(0, 0, 1).applyQuaternion(invQuat);
+
+    snapshot.xDeg = elevationDeg;
+    snapshot.yDeg = -azimuthDeg;
+    snapshot.zDeg =
+      Math.asin(Math.max(-1, Math.min(1, vecX.y))) * RAD2DEG;
+    snapshot.azimuthDeg = azimuthDeg;
+    snapshot.elevationDeg = elevationDeg;
     snapshot.axisX.x = vecX.x;
     snapshot.axisX.y = vecX.y;
     snapshot.axisX.z = vecX.z;
@@ -164,8 +166,8 @@ function CubeScene({
         enableDamping
         dampingFactor={0.06}
         rotateSpeed={0.65}
-        minDistance={4.8}
-        maxDistance={15}
+        minDistance={5.0}
+        maxDistance={15.5}
         enablePan={false}
       />
       <group name="rubik-cube-root">
@@ -404,7 +406,7 @@ export const RubikCube = memo(
 
     return (
       <Canvas
-        camera={{ position: [4.7, 3.5, 7.6], fov: 42, near: 0.1, far: 50 }}
+        camera={{ position: [4.9, 3.6, 7.9], fov: 42, near: 0.1, far: 50 }}
         shadows
         gl={{
           antialias: true,

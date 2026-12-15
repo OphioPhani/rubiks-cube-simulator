@@ -303,7 +303,7 @@ export default function App() {
                 : 'UPLINK STABLE · SOLVER READY · NO PACKET LOSS';
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-codec-black font-codec text-codec-green animate-flicker">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-codec-black font-codec text-codec-green">
       <Header status={status} />
 
       <main className="mx-auto grid w-full max-w-[1320px] flex-1 gap-3 px-3 py-3 sm:px-4 lg:grid-cols-[1fr_370px] xl:grid-cols-[1fr_400px]">
