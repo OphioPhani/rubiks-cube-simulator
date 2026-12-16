@@ -1,3 +1,4 @@
+import masterPyraminxThumb from '../../assets/master-pyraminx-thumb.svg';
 import mirrorCubeGoldThumb from '../../assets/mirror-cube-gold-thumb.svg';
 import rubikCubeThumb from '../../assets/rubiks-cube-thumb.svg';
 import {
@@ -23,6 +24,13 @@ export function CubeSelector({
 }: CubeSelectorProps) {
   const activeColor = getMirrorColorOption(mirrorColor);
   const isMirrorActive = cubeMode === 'mirror-gold';
+  const isPyraminxActive = cubeMode === 'master-pyraminx';
+
+  const panelMeta = isMirrorActive
+    ? `MIRROR // ${activeColor.shortLabel}`
+    : isPyraminxActive
+      ? '4-LAYER // TETRA'
+      : 'STD // 6-COLOR';
 
   const cubeOptions: Array<{
     mode: CubeMode;
@@ -42,23 +50,30 @@ export function CubeSelector({
     },
     {
       mode: 'mirror-gold',
-      label: isMirrorActive ? `MIRROR CUBE (${activeColor.shortLabel})` : 'MIRROR CUBE (GOLD)',
+      label: isMirrorActive
+        ? `MIRROR (${activeColor.shortLabel})`
+        : 'MIRROR CUBE (GOLD)',
       tag: isMirrorActive ? `GLOSS ${activeColor.shortLabel}` : 'GLOSS GOLD',
       imageSrc: mirrorCubeGoldThumb,
       imageAlt: 'Gloss Metallic Mirror Cube',
       testId: 'cube-selector-mirror-gold',
     },
+    {
+      mode: 'master-pyraminx',
+      label: 'MASTER PYRAMINX',
+      tag: '4-LAYER',
+      imageSrc: masterPyraminxThumb,
+      imageAlt: '4-layer tetrahedral Master Pyraminx',
+      testId: 'cube-selector-master-pyraminx',
+    },
   ];
 
   return (
-    <TacticalPanel
-      title="CUBE SELECTOR"
-      meta={isMirrorActive ? `MIRROR // ${activeColor.shortLabel}` : 'STD // 6-COLOR'}
-    >
+    <TacticalPanel title="CUBE SELECTOR" meta={panelMeta}>
       <div
-        className="grid grid-cols-2 gap-2.5"
+        className="grid grid-cols-3 gap-2"
         role="group"
-        aria-label="Select 3D cube model"
+        aria-label="Select 3D puzzle model"
       >
         {cubeOptions.map((opt) => {
           const isSelected = cubeMode === opt.mode;
@@ -69,28 +84,28 @@ export function CubeSelector({
               onClick={() => onSelectMode(opt.mode)}
               aria-pressed={isSelected}
               data-testid={opt.testId}
-              className={`group relative flex cursor-pointer select-none flex-col items-center border p-2 text-center transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-codec-bright ${
+              className={`group relative flex cursor-pointer select-none flex-col items-center border p-1.5 text-center transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-codec-bright ${
                 isSelected
                   ? 'border-codec-green bg-codec-green/15 text-codec-bright shadow-[0_0_12px_rgba(51,255,119,0.35),inset_0_0_18px_rgba(51,255,119,0.12)]'
                   : 'border-codec-green/30 bg-black/70 text-codec-green/75 hover:border-codec-green/80 hover:bg-codec-green/10 hover:text-codec-bright'
               }`}
             >
-              <div className="flex w-full items-center justify-between text-[8px] tracking-[0.16em] uppercase">
+              <div className="flex w-full items-center justify-between gap-1 text-[7px] sm:text-[8px] tracking-[0.12em] uppercase">
                 <span className="truncate opacity-65">{opt.tag}</span>
                 {isSelected ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 font-bold text-codec-bright phosphor">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 font-bold text-codec-bright phosphor">
                     <span className="inline-block h-1.5 w-1.5 bg-codec-green shadow-[0_0_6px_rgba(51,255,119,0.9)]" />
-                    ACTIVE
+                    ON
                   </span>
                 ) : (
                   <span className="shrink-0 text-codec-green/40 group-hover:text-codec-green/80">
-                    SELECT
+                    SEL
                   </span>
                 )}
               </div>
 
               <div
-                className="mt-1.5 flex h-[68px] w-full items-center justify-center border border-codec-green/20 bg-black/75 sm:h-[74px]"
+                className="mt-1 flex h-[60px] w-full items-center justify-center border border-codec-green/20 bg-black/75 sm:h-[66px]"
                 style={{
                   backgroundImage:
                     'linear-gradient(rgba(51,255,119,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(51,255,119,0.06) 1px, transparent 1px)',
@@ -101,12 +116,12 @@ export function CubeSelector({
                   src={opt.imageSrc}
                   alt={opt.imageAlt}
                   draggable={false}
-                  className="h-[58px] w-[58px] object-contain transition-transform duration-150 group-hover:scale-105 sm:h-[64px] sm:w-[64px]"
+                  className="h-[52px] w-[52px] object-contain transition-transform duration-150 group-hover:scale-105 sm:h-[58px] sm:w-[58px]"
                 />
               </div>
 
               <span
-                className={`mt-1.5 text-[10px] font-bold tracking-[0.12em] uppercase leading-tight ${
+                className={`mt-1 text-[9px] font-bold tracking-[0.08em] uppercase leading-tight ${
                   isSelected ? 'text-codec-bright phosphor' : ''
                 }`}
               >

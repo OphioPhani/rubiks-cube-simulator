@@ -25,6 +25,17 @@ import {
   setMirrorGoldEnvMap,
 } from '../lib/goldEnvironment';
 import {
+  applyAllPyraminxVisuals,
+  createPyraminxRotationController,
+  createSolvedPyraminxState,
+  getPyraminxMoveDurationForSpeed,
+  pyraminxPoses,
+  syncPyraminxTransforms,
+  type PyraminxAnimationController,
+  type PyraminxMove,
+  type PyraminxPieceState,
+} from '../lib/masterPyraminx';
+import {
   DEFAULT_CUBE_MODE,
   DEFAULT_MIRROR_COLOR_ID,
   getMirrorColorOption,
@@ -56,6 +67,7 @@ import {
 import { AxisRings3D } from './AxisRings3D';
 import { Cubie as CubieComponent } from './Cubie';
 import { FallbackCubeCanvas } from './FallbackCubeCanvas';
+import { MasterPyraminxPieces } from './MasterPyraminxPieces';
 
 export interface AnimateMoveOptions {
   duration?: number;
@@ -94,12 +106,22 @@ export interface RubikCubeHandle {
     moves: Move[],
     options?: AnimateMovesOptions
   ) => Promise<boolean>;
+  animatePyraminxMove: (
+    move: PyraminxMove,
+    options?: AnimateMoveOptions
+  ) => Promise<PyraminxPieceState[] | null>;
+  animatePyraminxMoves: (
+    moves: readonly PyraminxMove[],
+    options?: AnimateMovesOptions
+  ) => Promise<boolean>;
   setSpeed: (speed: number) => void;
   resetCamera: () => void;
   cancel: () => void;
   reset: () => void;
   setCubies: (next: CubieState[]) => void;
   getCubies: () => CubieState[];
+  setPyraminxPieces: (next: PyraminxPieceState[]) => void;
+  getPyraminxPieces: () => PyraminxPieceState[];
 }
 
 interface RubikCubeProps {
@@ -108,6 +130,7 @@ interface RubikCubeProps {
   cubeMode?: CubeMode;
   mirrorColor?: MirrorColorId;
   onMoveComplete?: (result: CubieState[]) => void;
+  onPyraminxMoveComplete?: (result: PyraminxPieceState[]) => void;
 }
 
 interface CameraResetState {
@@ -137,12 +160,14 @@ interface CubeSceneProps {
   cubeMode: CubeMode;
   mirrorColor: MirrorColorId;
   controllerRef: RefObject<AnimationController | null>;
+  pyraminxControllerRef: RefObject<PyraminxAnimationController | null>;
   controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
   cameraResetRef: RefObject<CameraResetState>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   restoreVersion: number;
   onControllerFinished: () => void;
+  onPyraminxControllerFinished: () => void;
 }
 
 class WebGLErrorBoundary extends Component<
@@ -191,12 +216,14 @@ const CubeScene = memo(function CubeScene({
   cubeMode,
   mirrorColor,
   controllerRef,
+  pyraminxControllerRef,
   controlsRef,
   cameraResetRef,
   speedRef,
   dynamicSpeedRef,
   restoreVersion,
   onControllerFinished,
+  onPyraminxControllerFinished,
 }: CubeSceneProps) {
   const gl = useThree((state) => state.gl);
 
@@ -285,21 +312,35 @@ const CubeScene = memo(function CubeScene({
     updateCubeOrientation(snapshot);
 
     const controller = controllerRef.current;
-    if (!controller || controller.isDone) {
-      return;
+    if (controller && !controller.isDone) {
+      const finished = dynamicSpeedRef.current
+        ? controller.update(dt, { speed: speedRef.current })
+        : controller.update(dt);
+
+      if (finished) {
+        onControllerFinished();
+      } else {
+        for (const [id, t] of controller.getTransforms()) {
+          cubieTransforms.set(id, t);
+        }
+        applyAllCubieVisuals();
+      }
     }
 
-    const finished = dynamicSpeedRef.current
-      ? controller.update(dt, { speed: speedRef.current })
-      : controller.update(dt);
+    const pyraController = pyraminxControllerRef.current;
+    if (pyraController && !pyraController.isDone) {
+      const pyraFinished = dynamicSpeedRef.current
+        ? pyraController.update(dt, { speed: speedRef.current })
+        : pyraController.update(dt);
 
-    if (finished) {
-      onControllerFinished();
-    } else {
-      for (const [id, t] of controller.getTransforms()) {
-        cubieTransforms.set(id, t);
+      if (pyraFinished) {
+        onPyraminxControllerFinished();
+      } else {
+        for (const [id, pose] of pyraController.getPoses()) {
+          pyraminxPoses.set(id, pose);
+        }
+        applyAllPyraminxVisuals();
       }
-      applyAllCubieVisuals();
     }
   });
 
@@ -329,13 +370,17 @@ const CubeScene = memo(function CubeScene({
         enablePan={false}
       />
       <group name="rubik-cube-root">
-        {cubies.map((cubie) => (
-          <CubieComponent
-            key={cubie.id}
-            cubie={cubie}
-            cubeMode={cubeMode}
-          />
-        ))}
+        {cubeMode === 'master-pyraminx' ? (
+          <MasterPyraminxPieces />
+        ) : (
+          cubies.map((cubie) => (
+            <CubieComponent
+              key={cubie.id}
+              cubie={cubie}
+              cubeMode={cubeMode}
+            />
+          ))
+        )}
         <AxisRings3D restoreVersion={restoreVersion} />
       </group>
     </>
@@ -350,6 +395,7 @@ export const RubikCube = memo(
       cubeMode = DEFAULT_CUBE_MODE,
       mirrorColor = DEFAULT_MIRROR_COLOR_ID,
       onMoveComplete,
+      onPyraminxMoveComplete,
     },
     ref
   ) {
@@ -362,11 +408,17 @@ export const RubikCube = memo(
     const [canvasKey, setCanvasKey] = useState(0);
 
     const cubiesRef = useRef<CubieState[]>(cubies);
+    const pyraminxPiecesRef = useRef<PyraminxPieceState[]>(
+      createSolvedPyraminxState()
+    );
     const speedRef = useRef<number>(speed);
     const activeDynamicSpeedRef = useRef<boolean>(false);
 
     const moveQueueRef = useRef(new MoveQueue());
     const controllerRef = useRef<AnimationController | null>(null);
+    const pyraminxControllerRef = useRef<PyraminxAnimationController | null>(
+      null
+    );
     const cameraRef = useRef<Camera | null>(null);
     const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
     const cameraResetRef = useRef<CameraResetState>(createCameraResetState());
@@ -375,6 +427,9 @@ export const RubikCube = memo(
     const resolveMoveRef = useRef<((result: CubieState[] | null) => void) | null>(
       null
     );
+    const resolvePyraminxMoveRef = useRef<
+      ((result: PyraminxPieceState[] | null) => void) | null
+    >(null);
     const pendingAbortsRef = useRef<Set<() => void>>(new Set());
     const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const runTokenRef = useRef(0);
@@ -397,6 +452,11 @@ export const RubikCube = memo(
         resolveMoveRef.current = null;
         res(null);
       }
+      if (resolvePyraminxMoveRef.current) {
+        const res = resolvePyraminxMoveRef.current;
+        resolvePyraminxMoveRef.current = null;
+        res(null);
+      }
       for (const abort of pendingAbortsRef.current) {
         abort();
       }
@@ -407,13 +467,16 @@ export const RubikCube = memo(
       runTokenRef.current++;
       moveQueueRef.current.clear();
       controllerRef.current = null;
+      pyraminxControllerRef.current = null;
       activeDynamicSpeedRef.current = false;
       clearPendingAborts();
       syncTransforms(cubiesRef.current);
+      syncPyraminxTransforms(pyraminxPiecesRef.current);
     }, [clearPendingAborts]);
 
     useEffect(() => {
       syncTransforms(cubiesRef.current);
+      syncPyraminxTransforms(pyraminxPiecesRef.current);
       const resetState = cameraResetRef.current;
       return () => {
         resetState.active = false;
@@ -453,6 +516,100 @@ export const RubikCube = memo(
     );
 
     const getCubies = useCallback(() => cubiesRef.current, []);
+
+    const setPyraminxPieces = useCallback(
+      (next: PyraminxPieceState[]) => {
+        cancel();
+        pyraminxPiecesRef.current = next;
+        syncPyraminxTransforms(next);
+      },
+      [cancel]
+    );
+
+    const getPyraminxPieces = useCallback(() => pyraminxPiecesRef.current, []);
+
+    const commitPyraminxMove = useCallback(() => {
+      const controller = pyraminxControllerRef.current;
+      if (!controller) return;
+      const result = controller.getResult();
+      pyraminxPiecesRef.current = result;
+      syncPyraminxTransforms(result);
+      pyraminxControllerRef.current = null;
+      activeDynamicSpeedRef.current = false;
+      onPyraminxMoveComplete?.(result);
+
+      const resolve = resolvePyraminxMoveRef.current;
+      resolvePyraminxMoveRef.current = null;
+      resolve?.(result);
+    }, [onPyraminxMoveComplete]);
+
+    const executeSinglePyraminxMove = useCallback(
+      (
+        move: PyraminxMove,
+        moveDuration: number,
+        dynamicSpeed: boolean,
+        token: number
+      ): Promise<PyraminxPieceState[] | null> => {
+        return new Promise((resolve) => {
+          if (runTokenRef.current !== token) {
+            resolve(null);
+            return;
+          }
+          activeDynamicSpeedRef.current = dynamicSpeed;
+          const controller = createPyraminxRotationController(
+            move,
+            pyraminxPiecesRef.current,
+            { duration: moveDuration }
+          );
+          pyraminxControllerRef.current = controller;
+          resolvePyraminxMoveRef.current = resolve;
+        });
+      },
+      []
+    );
+
+    const animatePyraminxMove = useCallback(
+      (
+        move: PyraminxMove,
+        options?: AnimateMoveOptions
+      ): Promise<PyraminxPieceState[] | null> => {
+        const token = runTokenRef.current;
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const fallbackDuration = dynamicSpeed
+          ? getPyraminxMoveDurationForSpeed(speedRef.current)
+          : ANIMATION_CONFIG.solveMoveDuration;
+        const moveDuration = options?.duration ?? fallbackDuration;
+
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (value: PyraminxPieceState[] | null) => {
+            if (settled) return;
+            settled = true;
+            pendingAbortsRef.current.delete(abort);
+            resolve(value);
+          };
+          const abort = () => finish(null);
+          pendingAbortsRef.current.add(abort);
+
+          moveQueueRef.current.enqueue(async () => {
+            if (runTokenRef.current !== token) {
+              finish(null);
+              return;
+            }
+            const result = await executeSinglePyraminxMove(
+              move,
+              Number.isFinite(moveDuration)
+                ? moveDuration
+                : ANIMATION_CONFIG.solveMoveDuration,
+              dynamicSpeed,
+              token
+            );
+            finish(result);
+          });
+        });
+      },
+      [executeSinglePyraminxMove]
+    );
 
     const commitMove = useCallback(() => {
       const controller = controllerRef.current;
@@ -587,6 +744,40 @@ export const RubikCube = memo(
       [animateMove, waitInterMoveDelay]
     );
 
+    const animatePyraminxMoves = useCallback(
+      async (
+        moves: readonly PyraminxMove[],
+        options?: AnimateMovesOptions
+      ): Promise<boolean> => {
+        const token = runTokenRef.current;
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const baseDuration = options?.duration ?? ANIMATION_CONFIG.solveMoveDuration;
+        const interMoveDelayMs = options?.interMoveDelayMs ?? 0;
+
+        for (let i = 0; i < moves.length; i++) {
+          if (runTokenRef.current !== token) {
+            return false;
+          }
+          const result = await animatePyraminxMove(moves[i], {
+            duration: dynamicSpeed ? undefined : baseDuration,
+            dynamicSpeed,
+          });
+          if (result === null || runTokenRef.current !== token) {
+            return false;
+          }
+          if (i < moves.length - 1 && interMoveDelayMs > 0) {
+            const ok = await waitInterMoveDelay(interMoveDelayMs, token);
+            if (!ok) {
+              return false;
+            }
+          }
+        }
+
+        return runTokenRef.current === token;
+      },
+      [animatePyraminxMove, waitInterMoveDelay]
+    );
+
     const reset = useCallback(() => {
       const solved = createSolvedCubeState();
       setCubies(solved);
@@ -597,22 +788,30 @@ export const RubikCube = memo(
       () => ({
         animateMove,
         animateMoves,
+        animatePyraminxMove,
+        animatePyraminxMoves,
         setSpeed,
         resetCamera,
         cancel,
         reset,
         setCubies,
         getCubies,
+        setPyraminxPieces,
+        getPyraminxPieces,
       }),
       [
         animateMove,
         animateMoves,
+        animatePyraminxMove,
+        animatePyraminxMoves,
         setSpeed,
         resetCamera,
         cancel,
         reset,
         setCubies,
         getCubies,
+        setPyraminxPieces,
+        getPyraminxPieces,
       ]
     );
 
@@ -647,6 +846,7 @@ export const RubikCube = memo(
       }) => {
         cameraRef.current = camera;
         syncTransforms(cubiesRef.current);
+        syncPyraminxTransforms(pyraminxPiecesRef.current);
 
         cleanupContextListenersRef.current?.();
         const domElement = gl.domElement;
@@ -657,6 +857,7 @@ export const RubikCube = memo(
         const onContextRestored = () => {
           setContextLost(false);
           syncTransforms(cubiesRef.current);
+          syncPyraminxTransforms(pyraminxPiecesRef.current);
           setRestoreVersion((v) => v + 1);
           invalidate();
         };
@@ -678,12 +879,15 @@ export const RubikCube = memo(
         <FallbackCubeCanvas
           cubiesRef={cubiesRef}
           controllerRef={controllerRef}
+          pyraminxPiecesRef={pyraminxPiecesRef}
+          pyraminxControllerRef={pyraminxControllerRef}
           speedRef={speedRef}
           dynamicSpeedRef={activeDynamicSpeedRef}
           resetSignalRef={fallbackResetSignalRef}
           cubeMode={cubeMode}
           mirrorColor={mirrorColor}
           onControllerFinished={commitMove}
+          onPyraminxControllerFinished={commitPyraminxMove}
         />
       );
     }
@@ -704,12 +908,14 @@ export const RubikCube = memo(
               cubeMode={cubeMode}
               mirrorColor={mirrorColor}
               controllerRef={controllerRef}
+              pyraminxControllerRef={pyraminxControllerRef}
               controlsRef={controlsRef}
               cameraResetRef={cameraResetRef}
               speedRef={speedRef}
               dynamicSpeedRef={activeDynamicSpeedRef}
               restoreVersion={restoreVersion}
               onControllerFinished={commitMove}
+              onPyraminxControllerFinished={commitPyraminxMove}
             />
           </Canvas>
         </WebGLErrorBoundary>

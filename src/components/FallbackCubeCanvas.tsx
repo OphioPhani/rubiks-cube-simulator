@@ -3,6 +3,13 @@ import { Euler, PerspectiveCamera, Quaternion, Spherical, Vector3 } from 'three'
 import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE } from '../lib/cube';
 import type { CubieState } from '../lib/cubeState';
 import {
+  getPyraminxPieceSpec,
+  PYRAMINX_BODY_COLOR,
+  pyraminxPoses,
+  type PyraminxAnimationController,
+  type PyraminxPieceState,
+} from '../lib/masterPyraminx';
+import {
   computeMirrorCubieWorldPose,
   DEFAULT_CUBE_MODE,
   DEFAULT_MIRROR_COLOR_ID,
@@ -25,12 +32,15 @@ import { cubieTransforms } from '../lib/transformStore';
 interface FallbackCubeCanvasProps {
   cubiesRef: RefObject<CubieState[]>;
   controllerRef: RefObject<AnimationController | null>;
+  pyraminxPiecesRef?: RefObject<PyraminxPieceState[]>;
+  pyraminxControllerRef?: RefObject<PyraminxAnimationController | null>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   resetSignalRef: RefObject<number>;
   cubeMode?: CubeMode;
   mirrorColor?: MirrorColorId;
   onControllerFinished: () => void;
+  onPyraminxControllerFinished?: () => void;
 }
 
 const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
@@ -143,22 +153,30 @@ function getMetallicShadedColor(
 export function FallbackCubeCanvas({
   cubiesRef,
   controllerRef,
+  pyraminxPiecesRef,
+  pyraminxControllerRef,
   speedRef,
   dynamicSpeedRef,
   resetSignalRef,
   cubeMode = DEFAULT_CUBE_MODE,
   mirrorColor = DEFAULT_MIRROR_COLOR_ID,
   onControllerFinished,
+  onPyraminxControllerFinished,
 }: FallbackCubeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onFinishedRef = useRef(onControllerFinished);
+  const onPyraminxFinishedRef = useRef(onPyraminxControllerFinished);
   const cubeModeRef = useRef<CubeMode>(cubeMode);
   const mirrorColorRef = useRef<MirrorColorId>(mirrorColor);
 
   useEffect(() => {
     onFinishedRef.current = onControllerFinished;
   }, [onControllerFinished]);
+
+  useEffect(() => {
+    onPyraminxFinishedRef.current = onPyraminxControllerFinished;
+  }, [onPyraminxControllerFinished]);
 
   useEffect(() => {
     cubeModeRef.current = cubeMode;
@@ -546,16 +564,17 @@ export function FallbackCubeCanvas({
       }
     };
 
-    const drawQuad = (
+    const drawPoly = (
       pts: Array<{ x: number; y: number }>,
       fill: string,
       stroke?: string
     ) => {
+      if (pts.length < 3) return;
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
-      ctx.lineTo(pts[1].x, pts[1].y);
-      ctx.lineTo(pts[2].x, pts[2].y);
-      ctx.lineTo(pts[3].x, pts[3].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
       ctx.closePath();
       ctx.fillStyle = fill;
       ctx.fill();
@@ -564,6 +583,14 @@ export function FallbackCubeCanvas({
         ctx.lineWidth = 0.8;
         ctx.stroke();
       }
+    };
+
+    const drawQuad = (
+      pts: Array<{ x: number; y: number }>,
+      fill: string,
+      stroke?: string
+    ) => {
+      drawPoly(pts, fill, stroke);
     };
 
     let rafId = 0;
@@ -582,6 +609,151 @@ export function FallbackCubeCanvas({
       const cubeDepthZ = tmpCenterCam.z;
 
       drawRingSet('back', cubeDepthZ, focal, cx, cy);
+
+      if (cubeModeRef.current === 'master-pyraminx' && pyraminxPiecesRef) {
+        const sortedPieces = pyraminxPiecesRef.current.map((piece) => {
+          const spec = getPyraminxPieceSpec(piece.id);
+          const pose = pyraminxPoses.get(piece.id);
+          if (pose) {
+            cubiePos.set(pose.position[0], pose.position[1], pose.position[2]);
+            cubieQuat.set(
+              pose.quaternion[0],
+              pose.quaternion[1],
+              pose.quaternion[2],
+              pose.quaternion[3]
+            );
+          } else {
+            cubieQuat.set(
+              piece.quat[0],
+              piece.quat[1],
+              piece.quat[2],
+              piece.quat[3]
+            );
+            cubiePos
+              .set(spec.homeCenter[0], spec.homeCenter[1], spec.homeCenter[2])
+              .applyQuaternion(cubieQuat);
+          }
+          tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
+          return {
+            piece,
+            spec,
+            pos: [cubiePos.x, cubiePos.y, cubiePos.z] as [number, number, number],
+            quat: [cubieQuat.x, cubieQuat.y, cubieQuat.z, cubieQuat.w] as [
+              number,
+              number,
+              number,
+              number,
+            ],
+            distSq: tmpCam.lengthSq(),
+          };
+        });
+        sortedPieces.sort((a, b) =>
+          Math.abs(b.distSq - a.distSq) > 1e-6
+            ? b.distSq - a.distSq
+            : a.piece.id.localeCompare(b.piece.id)
+        );
+
+        for (const item of sortedPieces) {
+          cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+          cubieQuat.set(item.quat[0], item.quat[1], item.quat[2], item.quat[3]);
+
+          // Dark tetrahedral/octahedral body faces
+          for (const [ia, ib, ic] of item.spec.bodyFaces) {
+            const va = item.spec.localVertices[ia];
+            const vb = item.spec.localVertices[ib];
+            const vc = item.spec.localVertices[ic];
+            tmpUVec.set(vb[0] - va[0], vb[1] - va[1], vb[2] - va[2]);
+            tmpVVec.set(vc[0] - va[0], vc[1] - va[1], vc[2] - va[2]);
+            tmpNormal.crossVectors(tmpUVec, tmpVVec).normalize().applyQuaternion(cubieQuat);
+
+            tmpWorld
+              .set(
+                (va[0] + vb[0] + vc[0]) / 3,
+                (va[1] + vb[1] + vc[1]) / 3,
+                (va[2] + vb[2] + vc[2]) / 3
+              )
+              .applyQuaternion(cubieQuat)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            const p0 = projectPoint(
+              tmpCorner.set(va[0], va[1], va[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            const p1 = projectPoint(
+              tmpCorner.set(vb[0], vb[1], vb[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            const p2 = projectPoint(
+              tmpCorner.set(vc[0], vc[1], vc[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            if (!p0 || !p1 || !p2) continue;
+
+            const shade =
+              0.55 +
+              0.35 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.18 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.12 * Math.max(0, tmpNormal.dot(lightC));
+            drawPoly([p0, p1, p2], getShadedHex(PYRAMINX_BODY_COLOR, shade), '#0a0f0c');
+          }
+
+          // Outer colored triangular stickers
+          for (const sticker of item.spec.outerStickers) {
+            tmpNormal
+              .set(sticker.normal[0], sticker.normal[1], sticker.normal[2])
+              .applyQuaternion(cubieQuat);
+            tmpWorld
+              .set(sticker.position[0], sticker.position[1], sticker.position[2])
+              .applyQuaternion(cubieQuat)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            const [c0, c1, c2] = sticker.localCorners;
+            const p0 = projectPoint(
+              tmpCorner.set(c0[0], c0[1], c0[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            const p1 = projectPoint(
+              tmpCorner.set(c1[0], c1[1], c1[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            const p2 = projectPoint(
+              tmpCorner.set(c2[0], c2[1], c2[2]).applyQuaternion(cubieQuat).add(cubiePos),
+              focal,
+              cx,
+              cy
+            );
+            if (!p0 || !p1 || !p2) continue;
+
+            const shade =
+              0.78 +
+              0.22 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.1 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.06 * Math.max(0, tmpNormal.dot(lightC));
+            drawPoly([p0, p1, p2], getShadedHex(sticker.color, shade), 'rgba(0,0,0,0.45)');
+          }
+        }
+
+        drawRingSet('front', cubeDepthZ, focal, cx, cy);
+        return;
+      }
 
       const isMirrorMode = cubeModeRef.current === 'mirror-gold';
 
@@ -1033,6 +1205,20 @@ export function FallbackCubeCanvas({
         }
       }
 
+      const pyraController = pyraminxControllerRef?.current;
+      if (pyraController && !pyraController.isDone) {
+        const pyraFinished = dynamicSpeedRef.current
+          ? pyraController.update(dt, { speed: speedRef.current })
+          : pyraController.update(dt);
+        if (pyraFinished) {
+          onPyraminxFinishedRef.current?.();
+        } else {
+          for (const [id, pose] of pyraController.getPoses()) {
+            pyraminxPoses.set(id, pose);
+          }
+        }
+      }
+
       renderScene();
     };
 
@@ -1049,7 +1235,15 @@ export function FallbackCubeCanvas({
       canvas.removeEventListener('pointercancel', onPointerUp);
       canvas.removeEventListener('wheel', onWheel);
     };
-  }, [controllerRef, cubiesRef, dynamicSpeedRef, resetSignalRef, speedRef]);
+  }, [
+    controllerRef,
+    cubiesRef,
+    dynamicSpeedRef,
+    pyraminxControllerRef,
+    pyraminxPiecesRef,
+    resetSignalRef,
+    speedRef,
+  ]);
 
   return (
     <div ref={containerRef} className="relative h-full w-full">

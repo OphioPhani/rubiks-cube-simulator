@@ -34,6 +34,7 @@ interface ControlsProps {
   solutionVerified: boolean;
   solutionMs: number;
   playbackProgress: PlaybackProgress;
+  currentMoveLabel?: string;
   errorMessage: string | null;
   isNavigating?: boolean;
   onShuffle: () => void;
@@ -56,6 +57,7 @@ export function Controls({
   solutionVerified,
   solutionMs,
   playbackProgress,
+  currentMoveLabel,
   errorMessage,
   isNavigating = false,
   onShuffle,
@@ -75,9 +77,11 @@ export function Controls({
   const speedLabel = getSpeedLabel(speed);
   const speedPercent = ((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)) * 100;
 
-  const currentMoveText = playbackProgress.currentMove
-    ? moveToNotation(playbackProgress.currentMove)
-    : '—';
+  const currentMoveText =
+    currentMoveLabel ??
+    (playbackProgress.currentMove
+      ? moveToNotation(playbackProgress.currentMove)
+      : '—');
 
   const displayPercent = isSolved
     ? '100%'

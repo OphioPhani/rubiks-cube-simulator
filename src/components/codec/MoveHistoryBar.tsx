@@ -4,6 +4,7 @@ import { TacticalPanel } from './primitives';
 
 interface MoveHistoryBarProps {
   moves: readonly Move[];
+  moveLabels?: readonly string[];
   completedMoves: number;
   status: CubeAppStatus;
   activeSegmentIndex?: number | null;
@@ -12,12 +13,14 @@ interface MoveHistoryBarProps {
 
 export function MoveHistoryBar({
   moves,
+  moveLabels,
   completedMoves,
   status,
   activeSegmentIndex = null,
   onSelectMove,
 }: MoveHistoryBarProps) {
-  const total = moves.length;
+  const labels = moveLabels ?? moves.map(moveToNotation);
+  const total = labels.length;
   const navigationDisabled = status === 'Shuffling' || status === 'Calculating';
   const isPlaying = status === 'Solving' || status === 'Paused';
   const isPaused = status === 'Paused';
@@ -91,8 +94,7 @@ export function MoveHistoryBar({
               }}
               data-testid="move-history-bar"
             >
-              {moves.map((move, i) => {
-                const notation = moveToNotation(move);
+              {labels.map((notation, i) => {
                 const isCompleted = i < completedMoves;
                 const isActive =
                   activeSegmentIndex !== null
