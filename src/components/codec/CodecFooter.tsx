@@ -1,3 +1,4 @@
+import { AuthorCredits } from './AuthorCredits';
 import { WaveformDisplay } from './primitives';
 
 export function CodecFooter({
@@ -33,6 +34,8 @@ export function CodecFooter({
           <span className="hidden md:inline">CODEC // RUBIK-SIM v5.0</span>
         </div>
       </div>
+      <div className="codec-divider" />
+      <AuthorCredits />
     </footer>
   );
 }
