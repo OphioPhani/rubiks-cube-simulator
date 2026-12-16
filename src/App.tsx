@@ -9,7 +9,12 @@ import { CRTNoiseOverlay, ScanlineOverlay } from './components/codec/Overlays';
 import { OrientationHud } from './components/codec/OrientationHud';
 import { applyMoves, createSolvedCubeState, isSolved } from './lib/cubeState';
 import type { CubieState, Move, Position } from './lib/cubeState';
-import { DEFAULT_CUBE_MODE, type CubeMode } from './lib/mirrorCube';
+import {
+  DEFAULT_CUBE_MODE,
+  DEFAULT_MIRROR_COLOR_ID,
+  type CubeMode,
+  type MirrorColorId,
+} from './lib/mirrorCube';
 import {
   canShuffleForStatus,
   canSolveForStatus,
@@ -39,6 +44,9 @@ function cloneCubies(cubies: CubieState[]): CubieState[] {
 
 export default function App() {
   const [cubeMode, setCubeMode] = useState<CubeMode>(DEFAULT_CUBE_MODE);
+  const [mirrorColor, setMirrorColor] = useState<MirrorColorId>(
+    DEFAULT_MIRROR_COLOR_ID
+  );
   const [speed, setSpeed] = useState<number>(DEFAULT_SPEED);
   const [status, setStatus] = useState<CubeAppStatus>('Ready');
   const [moveCount, setMoveCount] = useState(0);
@@ -691,6 +699,7 @@ export default function App() {
                   cubies={initialCubies}
                   speed={speed}
                   cubeMode={cubeMode}
+                  mirrorColor={mirrorColor}
                   onMoveComplete={handleMoveComplete}
                 />
               </div>
@@ -708,7 +717,12 @@ export default function App() {
 
         {/* Right / Bottom Command & Calibration Console */}
         <aside className="flex min-w-0 flex-col gap-3">
-          <CubeSelector cubeMode={cubeMode} onSelectMode={setCubeMode} />
+          <CubeSelector
+            cubeMode={cubeMode}
+            onSelectMode={setCubeMode}
+            mirrorColor={mirrorColor}
+            onSelectMirrorColor={setMirrorColor}
+          />
           <Controls
             speed={speed}
             onSetSpeed={handleSpeedChange}

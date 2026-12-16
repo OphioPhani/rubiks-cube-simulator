@@ -9,16 +9,24 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three';
+import { createBrushedMetalMaps } from './brushedMetalTexture';
 import { MIRROR_GOLD_COLOR } from './mirrorCube';
+
+const brushedMaps = createBrushedMetalMaps();
 
 const mirrorGoldMaterial = new MeshPhysicalMaterial({
   color: MIRROR_GOLD_COLOR,
-  metalness: 0.86,
-  roughness: 0.13,
-  clearcoat: 1.0,
-  clearcoatRoughness: 0.05,
+  map: brushedMaps.albedoMap,
+  bumpMap: brushedMaps.bumpMap,
+  bumpScale: 0.022,
+  roughnessMap: brushedMaps.roughnessMap,
+  clearcoatRoughnessMap: brushedMaps.roughnessMap,
+  metalness: 0.84,
+  roughness: 0.34,
+  clearcoat: 0.45,
+  clearcoatRoughness: 0.14,
   reflectivity: 1.0,
-  envMapIntensity: 1.65,
+  envMapIntensity: 1.25,
 });
 
 export function getMirrorGoldMaterial(): MeshPhysicalMaterial {
@@ -26,10 +34,19 @@ export function getMirrorGoldMaterial(): MeshPhysicalMaterial {
 }
 
 export function setMirrorGoldEnvMap(envMap: Texture | null): void {
+  if (envMap !== null) {
+    brushedMaps.albedoMap.needsUpdate = true;
+    brushedMaps.bumpMap.needsUpdate = true;
+    brushedMaps.roughnessMap.needsUpdate = true;
+  }
   if (mirrorGoldMaterial.envMap !== envMap) {
     mirrorGoldMaterial.envMap = envMap;
     mirrorGoldMaterial.needsUpdate = true;
   }
+}
+
+export function setMirrorCubeColor(hex: string): void {
+  mirrorGoldMaterial.color.set(hex);
 }
 
 interface StudioPanel {
@@ -39,19 +56,20 @@ interface StudioPanel {
 }
 
 const STUDIO_PANELS: readonly StudioPanel[] = [
-  // Overhead bright warm cream softbox
-  { size: [14, 0.2, 14], position: [0, 8, 0], color: '#fffcf0' },
-  // Front-right high-intensity key panel
-  { size: [8, 8, 0.2], position: [5.5, 3, 7], color: '#ffedb8' },
+  // Separated overhead studio strip panels to prevent flat top-face specular blowout
+  { size: [11, 0.2, 3.0], position: [0, 8, -3.4], color: '#e8eef7' },
+  { size: [11, 0.2, 2.6], position: [0, 8, 3.8], color: '#dce4f0' },
+  // Front-right key panel
+  { size: [7.5, 6.5, 0.2], position: [5.8, 2.8, 7.2], color: '#eef2f8' },
   // Front-left fill panel
-  { size: [7, 7, 0.2], position: [-6.5, 2, 5.5], color: '#fff4d6' },
-  // Back warm gold rim strip
-  { size: [12, 5, 0.2], position: [0, 4, -8], color: '#ffd466' },
-  // Bottom warm gold bounce floor
-  { size: [14, 0.2, 14], position: [0, -8, 0], color: '#7a5712' },
+  { size: [6.5, 6.0, 0.2], position: [-6.5, 2.2, 5.8], color: '#d4ddea' },
+  // Back rim strip
+  { size: [11, 4.5, 0.2], position: [0, 3.8, -8.2], color: '#ccd6e6' },
+  // Bottom neutral bounce floor
+  { size: [14, 0.2, 14], position: [0, -8, 0], color: '#555d6b' },
   // Dark contrast bands for crisp metallic facet edge separation
-  { size: [0.2, 10, 6], position: [8, -1, -2], color: '#050402' },
-  { size: [0.2, 10, 6], position: [-8, -1, -2], color: '#050402' },
+  { size: [0.2, 10, 6], position: [8, -1, -2], color: '#050608' },
+  { size: [0.2, 10, 6], position: [-8, -1, -2], color: '#050608' },
 ];
 
 export interface GoldEnvironmentResource {
@@ -63,7 +81,7 @@ export function createGoldStudioEnvironment(
   renderer: WebGLRenderer
 ): GoldEnvironmentResource {
   const envScene = new Scene();
-  envScene.background = new Color('#120e07');
+  envScene.background = new Color('#0e1014');
 
   const disposables: Array<{ dispose: () => void }> = [];
 

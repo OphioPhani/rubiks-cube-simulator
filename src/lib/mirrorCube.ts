@@ -15,6 +15,116 @@ export const MIRROR_TILE_OFFSET_EXTRA = 0.004;
 export const MIRROR_BODY_COLOR = '#111214';
 export const MIRROR_GOLD_COLOR = '#f3c64f';
 
+export type MirrorColorId =
+  | 'gold'
+  | 'silver'
+  | 'bronze'
+  | 'crimson'
+  | 'cobalt'
+  | 'emerald'
+  | 'violet'
+  | 'rose'
+  | 'cyan'
+  | 'titanium';
+
+export interface MirrorColorOption {
+  id: MirrorColorId;
+  name: string;
+  shortLabel: string;
+  hex: string;
+  highlightHex: string;
+  shadeHex: string;
+}
+
+export const DEFAULT_MIRROR_COLOR_ID: MirrorColorId = 'gold';
+
+export const MIRROR_CUBE_COLORS: readonly MirrorColorOption[] = [
+  {
+    id: 'gold',
+    name: 'Gold',
+    shortLabel: 'GOLD',
+    hex: MIRROR_GOLD_COLOR,
+    highlightHex: '#fff3b0',
+    shadeHex: '#9e6b10',
+  },
+  {
+    id: 'silver',
+    name: 'Silver',
+    shortLabel: 'SILVER',
+    hex: '#dce3ee',
+    highlightHex: '#ffffff',
+    shadeHex: '#7d8796',
+  },
+  {
+    id: 'bronze',
+    name: 'Bronze / Copper',
+    shortLabel: 'BRONZE',
+    hex: '#d68247',
+    highlightHex: '#ffd2ad',
+    shadeHex: '#7a3b14',
+  },
+  {
+    id: 'crimson',
+    name: 'Crimson Red',
+    shortLabel: 'CRIMSON',
+    hex: '#e53945',
+    highlightHex: '#ff9ca3',
+    shadeHex: '#7d111b',
+  },
+  {
+    id: 'cobalt',
+    name: 'Cobalt / Electric Blue',
+    shortLabel: 'COBALT',
+    hex: '#3380ff',
+    highlightHex: '#a6cbff',
+    shadeHex: '#123c8c',
+  },
+  {
+    id: 'emerald',
+    name: 'Emerald Green',
+    shortLabel: 'EMERALD',
+    hex: '#22c96d',
+    highlightHex: '#a6ffd0',
+    shadeHex: '#0c6b36',
+  },
+  {
+    id: 'violet',
+    name: 'Violet / Amethyst',
+    shortLabel: 'VIOLET',
+    hex: '#9c5cf6',
+    highlightHex: '#dcc2ff',
+    shadeHex: '#4b208f',
+  },
+  {
+    id: 'rose',
+    name: 'Rose / Magenta',
+    shortLabel: 'ROSE',
+    hex: '#f04c9c',
+    highlightHex: '#ffb3d9',
+    shadeHex: '#85184e',
+  },
+  {
+    id: 'cyan',
+    name: 'Cyan / Teal',
+    shortLabel: 'CYAN',
+    hex: '#24d6d6',
+    highlightHex: '#b3ffff',
+    shadeHex: '#0d6d73',
+  },
+  {
+    id: 'titanium',
+    name: 'Titanium / Gunmetal',
+    shortLabel: 'TITANIUM',
+    hex: '#6f7885',
+    highlightHex: '#b8c2cf',
+    shadeHex: '#2c313a',
+  },
+];
+
+export function getMirrorColorOption(id: MirrorColorId): MirrorColorOption {
+  return MIRROR_CUBE_COLORS.find((c) => c.id === id) ?? MIRROR_CUBE_COLORS[0];
+}
+
 const SLICE_THICKNESS: {
   x: Record<Coord, number>;
   y: Record<Coord, number>;

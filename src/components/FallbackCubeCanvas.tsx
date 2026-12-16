@@ -5,12 +5,14 @@ import type { CubieState } from '../lib/cubeState';
 import {
   computeMirrorCubieWorldPose,
   DEFAULT_CUBE_MODE,
+  DEFAULT_MIRROR_COLOR_ID,
+  getMirrorColorOption,
   getMirrorCubieSpec,
   MIRROR_BODY_COLOR,
-  MIRROR_GOLD_COLOR,
   MIRROR_TILE_OFFSET_EXTRA,
   MIRROR_TILE_THICKNESS,
   type CubeMode,
+  type MirrorColorId,
 } from '../lib/mirrorCube';
 import {
   getCubeOrientation,
@@ -27,6 +29,7 @@ interface FallbackCubeCanvasProps {
   dynamicSpeedRef: RefObject<boolean>;
   resetSignalRef: RefObject<number>;
   cubeMode?: CubeMode;
+  mirrorColor?: MirrorColorId;
   onControllerFinished: () => void;
 }
 
@@ -123,13 +126,17 @@ function getShadedHex(hex: string, factor: number): string {
   return result;
 }
 
-const [GOLD_R, GOLD_G, GOLD_B] = parseHexColor(MIRROR_GOLD_COLOR);
-function getGoldShadedColor(diffuse: number, specular: number): string {
+function getMetallicShadedColor(
+  hex: string,
+  diffuse: number,
+  specular: number
+): string {
+  const [baseR, baseG, baseB] = parseHexColor(hex);
   const diff = Math.max(0.32, Math.min(1.05, diffuse));
   const spec = Math.max(0, Math.min(0.65, specular));
-  const r = Math.min(255, Math.round(GOLD_R * diff + (255 - GOLD_R * diff) * spec));
-  const g = Math.min(255, Math.round(GOLD_G * diff + (246 - GOLD_G * diff) * spec));
-  const b = Math.min(255, Math.round(GOLD_B * diff + (200 - GOLD_B * diff) * spec));
+  const r = Math.min(255, Math.round(baseR * diff + (255 - baseR * diff) * spec));
+  const g = Math.min(255, Math.round(baseG * diff + (250 - baseG * diff) * spec));
+  const b = Math.min(255, Math.round(baseB * diff + (240 - baseB * diff) * spec));
   return `rgb(${r},${g},${b})`;
 }
 
@@ -140,12 +147,14 @@ export function FallbackCubeCanvas({
   dynamicSpeedRef,
   resetSignalRef,
   cubeMode = DEFAULT_CUBE_MODE,
+  mirrorColor = DEFAULT_MIRROR_COLOR_ID,
   onControllerFinished,
 }: FallbackCubeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onFinishedRef = useRef(onControllerFinished);
   const cubeModeRef = useRef<CubeMode>(cubeMode);
+  const mirrorColorRef = useRef<MirrorColorId>(mirrorColor);
 
   useEffect(() => {
     onFinishedRef.current = onControllerFinished;
@@ -154,6 +163,10 @@ export function FallbackCubeCanvas({
   useEffect(() => {
     cubeModeRef.current = cubeMode;
   }, [cubeMode]);
+
+  useEffect(() => {
+    mirrorColorRef.current = mirrorColor;
+  }, [mirrorColor]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -617,6 +630,7 @@ export function FallbackCubeCanvas({
       );
 
       if (isMirrorMode) {
+        const mirrorHex = getMirrorColorOption(mirrorColorRef.current).hex;
         for (const item of sortedCubies) {
           const spec = getMirrorCubieSpec(item.cubie.id);
           const hx = spec.bodySize[0] / 2;
@@ -771,9 +785,25 @@ export function FallbackCubeCanvas({
               0.12 * Math.max(0, tmpNormal.dot(lightC));
             drawQuad(
               [s0, s1, s2, s3],
-              getGoldShadedColor(diffuse, specGlow),
-              'rgba(78, 52, 8, 0.7)'
+              getMetallicShadedColor(mirrorHex, diffuse, specGlow),
+              'rgba(18, 20, 24, 0.7)'
             );
+
+            // Subtle linear brushed grain across the quad (s0..s1 vs s3..s2)
+            ctx.lineWidth = 0.75;
+            for (let b = 0; b < 5; b++) {
+              const t = (b + 1) / 6;
+              const lx = s0.x + (s3.x - s0.x) * t;
+              const ly = s0.y + (s3.y - s0.y) * t;
+              const rx = s1.x + (s2.x - s1.x) * t;
+              const ry = s1.y + (s2.y - s1.y) * t;
+              ctx.strokeStyle =
+                b % 2 === 0 ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.09)';
+              ctx.beginPath();
+              ctx.moveTo(lx, ly);
+              ctx.lineTo(rx, ry);
+              ctx.stroke();
+            }
           }
         }
 

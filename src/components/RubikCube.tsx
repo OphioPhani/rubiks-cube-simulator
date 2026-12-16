@@ -21,9 +21,16 @@ import type { CubieState, Move } from '../lib/cubeState';
 import { createSolvedCubeState } from '../lib/cubeState';
 import {
   createGoldStudioEnvironment,
+  setMirrorCubeColor,
   setMirrorGoldEnvMap,
 } from '../lib/goldEnvironment';
-import { DEFAULT_CUBE_MODE, type CubeMode } from '../lib/mirrorCube';
+import {
+  DEFAULT_CUBE_MODE,
+  DEFAULT_MIRROR_COLOR_ID,
+  getMirrorColorOption,
+  type CubeMode,
+  type MirrorColorId,
+} from '../lib/mirrorCube';
 import { MoveQueue } from '../lib/moveQueue';
 import {
   updateCubeOrientation,
@@ -99,6 +106,7 @@ interface RubikCubeProps {
   cubies: CubieState[];
   speed: number;
   cubeMode?: CubeMode;
+  mirrorColor?: MirrorColorId;
   onMoveComplete?: (result: CubieState[]) => void;
 }
 
@@ -127,6 +135,7 @@ function createCameraResetState(): CameraResetState {
 interface CubeSceneProps {
   cubies: CubieState[];
   cubeMode: CubeMode;
+  mirrorColor: MirrorColorId;
   controllerRef: RefObject<AnimationController | null>;
   controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
   cameraResetRef: RefObject<CameraResetState>;
@@ -180,6 +189,7 @@ const orientationScratch = {
 const CubeScene = memo(function CubeScene({
   cubies,
   cubeMode,
+  mirrorColor,
   controllerRef,
   controlsRef,
   cameraResetRef,
@@ -193,6 +203,10 @@ const CubeScene = memo(function CubeScene({
   useLayoutEffect(() => {
     setTransformCubeMode(cubeMode);
   }, [cubeMode]);
+
+  useEffect(() => {
+    setMirrorCubeColor(getMirrorColorOption(mirrorColor).hex);
+  }, [mirrorColor]);
 
   useEffect(() => {
     if (cubeMode !== 'mirror-gold') {
@@ -330,7 +344,13 @@ const CubeScene = memo(function CubeScene({
 
 export const RubikCube = memo(
   forwardRef<RubikCubeHandle, RubikCubeProps>(function RubikCube(
-    { cubies, speed, cubeMode = DEFAULT_CUBE_MODE, onMoveComplete },
+    {
+      cubies,
+      speed,
+      cubeMode = DEFAULT_CUBE_MODE,
+      mirrorColor = DEFAULT_MIRROR_COLOR_ID,
+      onMoveComplete,
+    },
     ref
   ) {
     const [staticCubies] = useState<CubieState[]>(() => cubies);
@@ -662,6 +682,7 @@ export const RubikCube = memo(
           dynamicSpeedRef={activeDynamicSpeedRef}
           resetSignalRef={fallbackResetSignalRef}
           cubeMode={cubeMode}
+          mirrorColor={mirrorColor}
           onControllerFinished={commitMove}
         />
       );
@@ -681,6 +702,7 @@ export const RubikCube = memo(
             <CubeScene
               cubies={staticCubies}
               cubeMode={cubeMode}
+              mirrorColor={mirrorColor}
               controllerRef={controllerRef}
               controlsRef={controlsRef}
               cameraResetRef={cameraResetRef}
