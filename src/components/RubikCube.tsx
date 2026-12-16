@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -13,11 +14,16 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Quaternion, Vector3, type Camera } from 'three';
 import type { CubieState, Move } from '../lib/cubeState';
 import { createSolvedCubeState } from '../lib/cubeState';
+import {
+  createGoldStudioEnvironment,
+  setMirrorGoldEnvMap,
+} from '../lib/goldEnvironment';
+import { DEFAULT_CUBE_MODE, type CubeMode } from '../lib/mirrorCube';
 import { MoveQueue } from '../lib/moveQueue';
 import {
   updateCubeOrientation,
@@ -33,6 +39,7 @@ import { getMoveDurationForSpeed } from '../lib/speedControl';
 import {
   applyAllCubieVisuals,
   cubieTransforms,
+  setTransformCubeMode,
   syncTransforms,
 } from '../lib/transformStore';
 import {
@@ -91,6 +98,7 @@ export interface RubikCubeHandle {
 interface RubikCubeProps {
   cubies: CubieState[];
   speed: number;
+  cubeMode?: CubeMode;
   onMoveComplete?: (result: CubieState[]) => void;
 }
 
@@ -118,6 +126,7 @@ function createCameraResetState(): CameraResetState {
 
 interface CubeSceneProps {
   cubies: CubieState[];
+  cubeMode: CubeMode;
   controllerRef: RefObject<AnimationController | null>;
   controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
   cameraResetRef: RefObject<CameraResetState>;
@@ -170,6 +179,7 @@ const orientationScratch = {
 
 const CubeScene = memo(function CubeScene({
   cubies,
+  cubeMode,
   controllerRef,
   controlsRef,
   cameraResetRef,
@@ -178,6 +188,25 @@ const CubeScene = memo(function CubeScene({
   restoreVersion,
   onControllerFinished,
 }: CubeSceneProps) {
+  const gl = useThree((state) => state.gl);
+
+  useLayoutEffect(() => {
+    setTransformCubeMode(cubeMode);
+  }, [cubeMode]);
+
+  useEffect(() => {
+    if (cubeMode !== 'mirror-gold') {
+      setMirrorGoldEnvMap(null);
+      return;
+    }
+    const env = createGoldStudioEnvironment(gl);
+    setMirrorGoldEnvMap(env.texture);
+    return () => {
+      setMirrorGoldEnvMap(null);
+      env.dispose();
+    };
+  }, [cubeMode, gl, restoreVersion]);
+
   const handleControlsStart = useCallback(() => {
     cameraResetRef.current.active = false;
   }, [cameraResetRef]);
@@ -287,7 +316,11 @@ const CubeScene = memo(function CubeScene({
       />
       <group name="rubik-cube-root">
         {cubies.map((cubie) => (
-          <CubieComponent key={cubie.id} cubie={cubie} />
+          <CubieComponent
+            key={cubie.id}
+            cubie={cubie}
+            cubeMode={cubeMode}
+          />
         ))}
         <AxisRings3D restoreVersion={restoreVersion} />
       </group>
@@ -297,7 +330,7 @@ const CubeScene = memo(function CubeScene({
 
 export const RubikCube = memo(
   forwardRef<RubikCubeHandle, RubikCubeProps>(function RubikCube(
-    { cubies, speed, onMoveComplete },
+    { cubies, speed, cubeMode = DEFAULT_CUBE_MODE, onMoveComplete },
     ref
   ) {
     const [staticCubies] = useState<CubieState[]>(() => cubies);
@@ -628,6 +661,7 @@ export const RubikCube = memo(
           speedRef={speedRef}
           dynamicSpeedRef={activeDynamicSpeedRef}
           resetSignalRef={fallbackResetSignalRef}
+          cubeMode={cubeMode}
           onControllerFinished={commitMove}
         />
       );
@@ -646,6 +680,7 @@ export const RubikCube = memo(
           >
             <CubeScene
               cubies={staticCubies}
+              cubeMode={cubeMode}
               controllerRef={controllerRef}
               controlsRef={controlsRef}
               cameraResetRef={cameraResetRef}

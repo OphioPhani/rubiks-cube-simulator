@@ -3,6 +3,16 @@ import { Euler, PerspectiveCamera, Quaternion, Spherical, Vector3 } from 'three'
 import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE } from '../lib/cube';
 import type { CubieState } from '../lib/cubeState';
 import {
+  computeMirrorCubieWorldPose,
+  DEFAULT_CUBE_MODE,
+  getMirrorCubieSpec,
+  MIRROR_BODY_COLOR,
+  MIRROR_GOLD_COLOR,
+  MIRROR_TILE_OFFSET_EXTRA,
+  MIRROR_TILE_THICKNESS,
+  type CubeMode,
+} from '../lib/mirrorCube';
+import {
   getCubeOrientation,
   updateCubeOrientation,
   type RawCubeOrientationInput,
@@ -16,6 +26,7 @@ interface FallbackCubeCanvasProps {
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   resetSignalRef: RefObject<number>;
+  cubeMode?: CubeMode;
   onControllerFinished: () => void;
 }
 
@@ -112,21 +123,37 @@ function getShadedHex(hex: string, factor: number): string {
   return result;
 }
 
+const [GOLD_R, GOLD_G, GOLD_B] = parseHexColor(MIRROR_GOLD_COLOR);
+function getGoldShadedColor(diffuse: number, specular: number): string {
+  const diff = Math.max(0.32, Math.min(1.05, diffuse));
+  const spec = Math.max(0, Math.min(0.65, specular));
+  const r = Math.min(255, Math.round(GOLD_R * diff + (255 - GOLD_R * diff) * spec));
+  const g = Math.min(255, Math.round(GOLD_G * diff + (246 - GOLD_G * diff) * spec));
+  const b = Math.min(255, Math.round(GOLD_B * diff + (200 - GOLD_B * diff) * spec));
+  return `rgb(${r},${g},${b})`;
+}
+
 export function FallbackCubeCanvas({
   cubiesRef,
   controllerRef,
   speedRef,
   dynamicSpeedRef,
   resetSignalRef,
+  cubeMode = DEFAULT_CUBE_MODE,
   onControllerFinished,
 }: FallbackCubeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onFinishedRef = useRef(onControllerFinished);
+  const cubeModeRef = useRef<CubeMode>(cubeMode);
 
   useEffect(() => {
     onFinishedRef.current = onControllerFinished;
   }, [onControllerFinished]);
+
+  useEffect(() => {
+    cubeModeRef.current = cubeMode;
+  }, [cubeMode]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -307,6 +334,8 @@ export function FallbackCubeCanvas({
     const tmpUVec = new Vector3();
     const tmpVVec = new Vector3();
     const tmpCorner = new Vector3();
+    const tmpViewDir = new Vector3();
+    const tmpHalfVec = new Vector3();
     const ringEuler = new Euler();
     const ringQuat = new Quaternion();
     const ringLocalPt = new Vector3();
@@ -541,17 +570,43 @@ export function FallbackCubeCanvas({
 
       drawRingSet('back', cubeDepthZ, focal, cx, cy);
 
+      const isMirrorMode = cubeModeRef.current === 'mirror-gold';
+
       // Sort cubies back-to-front by distance from camera
       const sortedCubies = cubiesRef.current.map((cubie) => {
         const t = cubieTransforms.get(cubie.id);
-        const pos = t ? t.position : cubie.position;
         const rot = t ? t.rotation : ([0, 0, 0] as [number, number, number]);
+        if (isMirrorMode) {
+          computeMirrorCubieWorldPose(
+            cubie.id,
+            cubie.stickers,
+            rot,
+            cubiePos,
+            cubieQuat
+          );
+          tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
+          return {
+            cubie,
+            pos: [cubiePos.x, cubiePos.y, cubiePos.z] as [number, number, number],
+            rot,
+            quat: [cubieQuat.x, cubieQuat.y, cubieQuat.z, cubieQuat.w] as [
+              number,
+              number,
+              number,
+              number,
+            ],
+            distSq: tmpCam.lengthSq(),
+          };
+        }
+
+        const pos = t ? t.position : cubie.position;
         cubiePos.set(pos[0], pos[1], pos[2]);
         tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
         return {
           cubie,
           pos,
           rot,
+          quat: null as [number, number, number, number] | null,
           distSq: tmpCam.lengthSq(),
         };
       });
@@ -560,6 +615,171 @@ export function FallbackCubeCanvas({
           ? b.distSq - a.distSq
           : a.cubie.id.localeCompare(b.cubie.id)
       );
+
+      if (isMirrorMode) {
+        for (const item of sortedCubies) {
+          const spec = getMirrorCubieSpec(item.cubie.id);
+          const hx = spec.bodySize[0] / 2;
+          const hy = spec.bodySize[1] / 2;
+          const hz = spec.bodySize[2] / 2;
+
+          cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+          if (item.quat) {
+            cubieQuat.set(item.quat[0], item.quat[1], item.quat[2], item.quat[3]);
+          } else {
+            cubieQuat.identity();
+          }
+
+          for (const face of BOX_FACES) {
+            const faceDist =
+              Math.abs(face.normal[0]) * hx +
+              Math.abs(face.normal[1]) * hy +
+              Math.abs(face.normal[2]) * hz;
+            const halfU =
+              Math.abs(face.u[0]) * hx +
+              Math.abs(face.u[1]) * hy +
+              Math.abs(face.u[2]) * hz;
+            const halfV =
+              Math.abs(face.v[0]) * hx +
+              Math.abs(face.v[1]) * hy +
+              Math.abs(face.v[2]) * hz;
+
+            tmpNormal
+              .set(face.normal[0], face.normal[1], face.normal[2])
+              .applyQuaternion(cubieQuat);
+            tmpWorld
+              .copy(tmpNormal)
+              .multiplyScalar(faceDist)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam
+              .copy(tmpNormal)
+              .transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            tmpUVec
+              .set(face.u[0], face.u[1], face.u[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfU);
+            tmpVVec
+              .set(face.v[0], face.v[1], face.v[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfV);
+
+            const c0 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c1 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c2 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c3 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            if (!c0 || !c1 || !c2 || !c3) continue;
+
+            const shade =
+              0.52 +
+              0.35 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.18 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.12 * Math.max(0, tmpNormal.dot(lightC));
+            drawQuad([c0, c1, c2, c3], getShadedHex(MIRROR_BODY_COLOR, shade), '#050607');
+          }
+
+          for (const outerFace of spec.outerFaces) {
+            const tileDist =
+              Math.abs(outerFace.normal[0]) * hx +
+              Math.abs(outerFace.normal[1]) * hy +
+              Math.abs(outerFace.normal[2]) * hz +
+              MIRROR_TILE_OFFSET_EXTRA +
+              MIRROR_TILE_THICKNESS / 2;
+
+            tmpNormal
+              .set(outerFace.normal[0], outerFace.normal[1], outerFace.normal[2])
+              .applyQuaternion(cubieQuat);
+            tmpWorld
+              .copy(tmpNormal)
+              .multiplyScalar(tileDist)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam
+              .copy(tmpNormal)
+              .transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            const basis = getBasisForNormal(outerFace.normal);
+            const halfU = outerFace.tileSize[0] / 2;
+            const halfV = outerFace.tileSize[1] / 2;
+            tmpUVec
+              .set(basis.u[0], basis.u[1], basis.u[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfU);
+            tmpVVec
+              .set(basis.v[0], basis.v[1], basis.v[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfV);
+
+            const s0 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const s1 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const s2 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const s3 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            if (!s0 || !s1 || !s2 || !s3) continue;
+
+            tmpViewDir.copy(camera.position).sub(tmpWorld).normalize();
+            tmpHalfVec.copy(lightA).add(tmpViewDir).normalize();
+            const specGlow = Math.pow(Math.max(0, tmpNormal.dot(tmpHalfVec)), 18) * 0.5;
+            const diffuse =
+              0.52 +
+              0.4 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.16 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.12 * Math.max(0, tmpNormal.dot(lightC));
+            drawQuad(
+              [s0, s1, s2, s3],
+              getGoldShadedColor(diffuse, specGlow),
+              'rgba(78, 52, 8, 0.7)'
+            );
+          }
+        }
+
+        drawRingSet('front', cubeDepthZ, focal, cx, cy);
+        return;
+      }
 
       const halfBox = CUBIE_SIZE / 2;
       const halfSticker = STICKER_SIZE / 2;

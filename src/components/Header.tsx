@@ -44,7 +44,7 @@ export function Header({ status }: HeaderProps) {
           </span>
           <div>
             <h1 className="text-sm sm:text-base font-bold tracking-[0.18em] text-codec-bright phosphor leading-tight">
-              RUBIK&rsquo;S CUBE SIMULATION SYSTEM
+              Rubix Cube Simulator
             </h1>
             <p className="text-[9px] sm:text-[10px] tracking-[0.24em] text-codec-green/60 uppercase">
               CODEC // AUTOMATED 3×3×3 TACTICAL SOLVER TERMINAL

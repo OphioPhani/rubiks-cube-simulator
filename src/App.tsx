@@ -3,11 +3,13 @@ import { Controls } from './components/Controls';
 import { Header } from './components/Header';
 import { RubikCube, type RubikCubeHandle } from './components/RubikCube';
 import { CodecFooter } from './components/codec/CodecFooter';
+import { CubeSelector } from './components/codec/CubeSelector';
 import { MoveHistoryBar } from './components/codec/MoveHistoryBar';
 import { CRTNoiseOverlay, ScanlineOverlay } from './components/codec/Overlays';
 import { OrientationHud } from './components/codec/OrientationHud';
 import { applyMoves, createSolvedCubeState, isSolved } from './lib/cubeState';
 import type { CubieState, Move, Position } from './lib/cubeState';
+import { DEFAULT_CUBE_MODE, type CubeMode } from './lib/mirrorCube';
 import {
   canShuffleForStatus,
   canSolveForStatus,
@@ -36,6 +38,7 @@ function cloneCubies(cubies: CubieState[]): CubieState[] {
 }
 
 export default function App() {
+  const [cubeMode, setCubeMode] = useState<CubeMode>(DEFAULT_CUBE_MODE);
   const [speed, setSpeed] = useState<number>(DEFAULT_SPEED);
   const [status, setStatus] = useState<CubeAppStatus>('Ready');
   const [moveCount, setMoveCount] = useState(0);
@@ -687,6 +690,7 @@ export default function App() {
                   ref={rubikRef}
                   cubies={initialCubies}
                   speed={speed}
+                  cubeMode={cubeMode}
                   onMoveComplete={handleMoveComplete}
                 />
               </div>
@@ -704,6 +708,7 @@ export default function App() {
 
         {/* Right / Bottom Command & Calibration Console */}
         <aside className="flex min-w-0 flex-col gap-3">
+          <CubeSelector cubeMode={cubeMode} onSelectMode={setCubeMode} />
           <Controls
             speed={speed}
             onSetSpeed={handleSpeedChange}

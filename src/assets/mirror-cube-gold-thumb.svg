@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <radialGradient id="mg-glow" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#f3c64f" stop-opacity="0.26" />
+      <stop offset="100%" stop-color="#010603" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="mg-top" x1="25%" y1="18%" x2="88%" y2="55%">
+      <stop offset="0%" stop-color="#fff8cc" />
+      <stop offset="35%" stop-color="#f6cf5e" />
+      <stop offset="72%" stop-color="#d79c20" />
+      <stop offset="100%" stop-color="#f3cb57" />
+    </linearGradient>
+    <linearGradient id="mg-left" x1="18%" y1="35%" x2="72%" y2="95%">
+      <stop offset="0%" stop-color="#ffe899" />
+      <stop offset="38%" stop-color="#dfad31" />
+      <stop offset="78%" stop-color="#9b660b" />
+      <stop offset="100%" stop-color="#c99422" />
+    </linearGradient>
+    <linearGradient id="mg-right" x1="55%" y1="38%" x2="96%" y2="90%">
+      <stop offset="0%" stop-color="#f1c14d" />
+      <stop offset="45%" stop-color="#b98114" />
+      <stop offset="85%" stop-color="#6c4303" />
+      <stop offset="100%" stop-color="#9e6d10" />
+    </linearGradient>
+    <linearGradient id="mg-streak" x1="15%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />
+      <stop offset="28%" stop-color="#fff5c0" stop-opacity="0.16" />
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.14" />
+    </linearGradient>
+  </defs>
+
+  <circle cx="60" cy="61" r="46" fill="url(#mg-glow)" />
+
+  <!-- Deep dark inner body & seams -->
+  <polygon
+    points="60.0,19.0 96.37,40.0 96.37,82.0 60.0,103.0 23.63,82.0 23.63,40.0"
+    fill="#0c0b09"
+    stroke="#594210"
+    stroke-width="1.6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Top face asymmetric gold plates -->
+  <g fill="url(#mg-top)" stroke="#fff7cc" stroke-opacity="0.55" stroke-width="0.65" stroke-linejoin="round">
+    <polygon points="60.0,20.16 64.91,22.99 56.73,27.72 51.82,24.88" />
+    <polygon points="49.82,26.03 54.73,28.87 44.72,34.65 39.81,31.81" />
+    <polygon points="37.81,32.97 42.72,35.8 30.54,42.83 25.63,40.0" />
+    <polygon points="66.91,24.15 76.91,29.92 68.73,34.65 58.73,28.87" />
+    <polygon points="56.73,30.03 66.73,35.8 56.73,41.58 46.72,35.8" />
+    <polygon points="44.72,36.95 54.73,42.73 42.54,49.77 32.54,43.99" />
+    <polygon points="78.91,31.08 94.37,40.0 86.19,44.72 70.73,35.8" />
+    <polygon points="68.73,36.95 84.19,45.88 74.19,51.65 58.73,42.73" />
+    <polygon points="56.73,43.88 72.18,52.81 60.0,59.84 44.54,50.92" />
+  </g>
+
+  <!-- Front-left face asymmetric gold plates -->
+  <g fill="url(#mg-left)" stroke="#ffe89d" stroke-opacity="0.4" stroke-width="0.65" stroke-linejoin="round">
+    <polygon points="24.63,41.73 29.54,44.57 29.54,60.74 24.63,57.9" />
+    <polygon points="31.54,45.72 41.54,51.5 41.54,67.67 31.54,61.89" />
+    <polygon points="43.54,52.65 59.0,61.58 59.0,77.75 43.54,68.82" />
+    <polygon points="24.63,60.21 29.54,63.05 29.54,74.18 24.63,71.34" />
+    <polygon points="31.54,64.2 41.54,69.98 41.54,81.11 31.54,75.33" />
+    <polygon points="43.54,71.13 59.0,80.06 59.0,91.19 43.54,82.26" />
+    <polygon points="24.63,73.65 29.54,76.49 29.54,84.26 24.63,81.42" />
+    <polygon points="31.54,77.64 41.54,83.42 41.54,91.19 31.54,85.41" />
+    <polygon points="43.54,84.57 59.0,93.5 59.0,101.27 43.54,92.34" />
+  </g>
+
+  <!-- Front-right face asymmetric gold plates -->
+  <g fill="url(#mg-right)" stroke="#f6cf5e" stroke-opacity="0.32" stroke-width="0.65" stroke-linejoin="round">
+    <polygon points="61.0,61.58 73.19,54.54 73.19,70.71 61.0,77.75" />
+    <polygon points="75.19,53.39 85.19,47.61 85.19,63.78 75.19,69.56" />
+    <polygon points="87.19,46.46 95.37,41.73 95.37,57.9 87.19,62.63" />
+    <polygon points="61.0,80.06 73.19,73.02 73.19,84.15 61.0,91.19" />
+    <polygon points="75.19,71.87 85.19,66.09 85.19,77.22 75.19,83.0" />
+    <polygon points="87.19,64.94 95.37,60.21 95.37,71.34 87.19,76.07" />
+    <polygon points="61.0,93.5 73.19,86.46 73.19,94.23 61.0,101.27" />
+    <polygon points="75.19,85.31 85.19,79.53 85.19,87.3 75.19,93.08" />
+    <polygon points="87.19,78.38 95.37,73.65 95.37,81.42 87.19,86.15" />
+  </g>
+
+  <!-- Crisp metallic specular reflection streak -->
+  <polygon
+    points="60.0,19.0 96.37,40.0 96.37,82.0 60.0,103.0 23.63,82.0 23.63,40.0"
+    fill="url(#mg-streak)"
+    pointer-events="none"
+  />
+  <polyline
+    points="23.63,40.0 60.0,61.0 96.37,40.0"
+    stroke="#fff9d6"
+    stroke-opacity="0.7"
+    stroke-width="1"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <line
+    x1="60.0"
+    y1="61.0"
+    x2="60.0"
+    y2="103.0"
+    stroke="#fff4be"
+    stroke-opacity="0.45"
+    stroke-width="0.9"
+  />
+</svg>

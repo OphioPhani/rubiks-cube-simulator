@@ -1,8 +1,28 @@
-import type { Object3D } from 'three';
+import { Quaternion, Vector3, type Object3D } from 'three';
 import { CUBIE_SIZE, type CubieSticker } from './cube';
+import {
+  computeMirrorCubieWorldPose,
+  DEFAULT_CUBE_MODE,
+  type CubeMode,
+} from './mirrorCube';
 import type { CubieTransform } from './rotationEngine';
 
 const STICKER_OFFSET = CUBIE_SIZE / 2 + 0.005;
+const ZERO_ROTATION: readonly [number, number, number] = [0, 0, 0];
+const scratchMirrorPos = new Vector3();
+const scratchMirrorQuat = new Quaternion();
+
+let activeCubeMode: CubeMode = DEFAULT_CUBE_MODE;
+
+export function getTransformCubeMode(): CubeMode {
+  return activeCubeMode;
+}
+
+export function setTransformCubeMode(mode: CubeMode): void {
+  if (activeCubeMode === mode) return;
+  activeCubeMode = mode;
+  applyAllCubieVisuals();
+}
 
 export interface CubieVisualBinding {
   group: Object3D;
@@ -25,6 +45,22 @@ export function applyCubieVisual(id: string): void {
   if (!binding) return;
 
   const transform = cubieTransforms.get(id);
+
+  if (activeCubeMode === 'mirror-gold') {
+    const stickers = cubieStickerStates.get(id);
+    computeMirrorCubieWorldPose(
+      id,
+      stickers,
+      transform?.rotation ?? ZERO_ROTATION,
+      scratchMirrorPos,
+      scratchMirrorQuat
+    );
+    binding.group.position.copy(scratchMirrorPos);
+    binding.group.quaternion.copy(scratchMirrorQuat);
+    binding.appliedStickerVersion = stickerStateVersion;
+    return;
+  }
+
   if (transform) {
     binding.group.position.set(
       transform.position[0],

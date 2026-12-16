@@ -1,8 +1,20 @@
 import { memo, useLayoutEffect, useRef } from 'react';
-import { BoxGeometry, MeshStandardMaterial, Object3D } from 'three';
+import {
+  BoxGeometry,
+  MeshStandardMaterial,
+  Object3D,
+} from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Cubie as CubieType, CubieSticker } from '../lib/cube';
 import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE, STICKER_THICKNESS } from '../lib/cube';
+import { getMirrorGoldMaterial } from '../lib/goldEnvironment';
+import {
+  DEFAULT_CUBE_MODE,
+  getMirrorCubieSpec,
+  MIRROR_BODY_COLOR,
+  MIRROR_TILE_THICKNESS,
+  type CubeMode,
+} from '../lib/mirrorCube';
 import {
   registerCubieVisual,
   unregisterCubieVisual,
@@ -10,6 +22,7 @@ import {
 
 interface CubieProps {
   cubie: CubieType;
+  cubeMode?: CubeMode;
 }
 
 const cubieBoxGeometry = new BoxGeometry(CUBIE_SIZE, CUBIE_SIZE, CUBIE_SIZE);
@@ -28,6 +41,42 @@ const plasticMaterial = new MeshStandardMaterial({
   metalness: 0.08,
 });
 
+const mirrorBodyMaterial = new MeshStandardMaterial({
+  color: MIRROR_BODY_COLOR,
+  roughness: 0.42,
+  metalness: 0.15,
+});
+
+const mirrorBodyGeometries = new Map<string, RoundedBoxGeometry>();
+function getMirrorBodyGeometry(
+  bodySize: readonly [number, number, number]
+): RoundedBoxGeometry {
+  const key = `${bodySize[0].toFixed(4)}:${bodySize[1].toFixed(4)}:${bodySize[2].toFixed(4)}`;
+  let geo = mirrorBodyGeometries.get(key);
+  if (!geo) {
+    geo = new RoundedBoxGeometry(bodySize[0], bodySize[1], bodySize[2], 2, 0.032);
+    mirrorBodyGeometries.set(key, geo);
+  }
+  return geo;
+}
+
+const mirrorTileGeometries = new Map<string, RoundedBoxGeometry>();
+function getMirrorTileGeometry(tileSize: readonly [number, number]): RoundedBoxGeometry {
+  const key = `${tileSize[0].toFixed(4)}:${tileSize[1].toFixed(4)}`;
+  let geo = mirrorTileGeometries.get(key);
+  if (!geo) {
+    geo = new RoundedBoxGeometry(
+      tileSize[0],
+      tileSize[1],
+      MIRROR_TILE_THICKNESS,
+      3,
+      0.012
+    );
+    mirrorTileGeometries.set(key, geo);
+  }
+  return geo;
+}
+
 const stickerMaterials = new Map<string, MeshStandardMaterial>();
 
 function getStickerMaterial(color: string): MeshStandardMaterial {
@@ -45,7 +94,10 @@ function getStickerMaterial(color: string): MeshStandardMaterial {
 
 const STICKER_OFFSET = CUBIE_SIZE / 2 + 0.005;
 
-export const Cubie = memo(function Cubie({ cubie }: CubieProps) {
+export const Cubie = memo(function Cubie({
+  cubie,
+  cubeMode = DEFAULT_CUBE_MODE,
+}: CubieProps) {
   const groupRef = useRef<Object3D>(null);
   const stickerMeshesRef = useRef<Map<string, Object3D>>(new Map());
 
@@ -57,7 +109,35 @@ export const Cubie = memo(function Cubie({ cubie }: CubieProps) {
     return () => {
       unregisterCubieVisual(cubie.id, group);
     };
-  }, [cubie.id]);
+  }, [cubie.id, cubeMode]);
+
+  if (cubeMode === 'mirror-gold') {
+    const spec = getMirrorCubieSpec(cubie.id);
+    const bodyGeo = getMirrorBodyGeometry(spec.bodySize);
+    const mirrorGoldMaterial = getMirrorGoldMaterial();
+
+    return (
+      <group ref={groupRef} position={spec.homeCenter} castShadow receiveShadow>
+        <mesh
+          geometry={bodyGeo}
+          material={mirrorBodyMaterial}
+          castShadow
+          receiveShadow
+        />
+        {spec.outerFaces.map((outerFace) => (
+          <mesh
+            key={outerFace.face}
+            geometry={getMirrorTileGeometry(outerFace.tileSize)}
+            material={mirrorGoldMaterial}
+            position={outerFace.position}
+            rotation={outerFace.rotation}
+            castShadow
+            receiveShadow
+          />
+        ))}
+      </group>
+    );
+  }
 
   return (
     <group ref={groupRef} position={cubie.position} castShadow receiveShadow>

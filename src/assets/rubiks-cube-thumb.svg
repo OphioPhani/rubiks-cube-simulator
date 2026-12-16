@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <radialGradient id="rc-glow" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#33ff77" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#010603" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rc-sheen" x1="20%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.16" />
+    </linearGradient>
+  </defs>
+
+  <circle cx="60" cy="61" r="46" fill="url(#rc-glow)" />
+
+  <!-- Dark chassis -->
+  <polygon
+    points="60.0,19.0 96.37,40.0 96.37,82.0 60.0,103.0 23.63,82.0 23.63,40.0"
+    fill="#141618"
+    stroke="#2a352e"
+    stroke-width="1.6"
+    stroke-linejoin="round"
+  />
+
+  <!-- Top face tiles (White, Yellow, Blue, Orange) -->
+  <g stroke="#0e1011" stroke-width="0.9" stroke-linejoin="round">
+    <polygon points="60.0,20.16 70.12,26.0 60.0,31.85 49.88,26.0" fill="#ffffff" />
+    <polygon points="47.88,27.16 58.0,33.0 47.88,38.84 37.75,33.0" fill="#ffd500" />
+    <polygon points="35.75,34.16 45.88,40.0 35.75,45.84 25.63,40.0" fill="#0051ba" />
+    <polygon points="72.12,27.16 82.25,33.0 72.12,38.84 62.0,33.0" fill="#ff8a00" />
+    <polygon points="60.0,34.16 70.12,40.0 60.0,45.84 49.88,40.0" fill="#ffffff" />
+    <polygon points="47.88,41.16 58.0,47.0 47.88,52.84 37.75,47.0" fill="#ffffff" />
+    <polygon points="84.25,34.16 94.37,40.0 84.25,45.84 74.12,40.0" fill="#ffffff" />
+    <polygon points="72.12,41.16 82.25,47.0 72.12,52.84 62.0,47.0" fill="#ffd500" />
+    <polygon points="60.0,48.16 70.12,54.0 60.0,59.84 49.88,54.0" fill="#009b48" />
+  </g>
+
+  <!-- Front-left face tiles -->
+  <g stroke="#0e1011" stroke-width="0.9" stroke-linejoin="round">
+    <polygon points="24.63,41.73 34.75,47.58 34.75,59.27 24.63,53.42" fill="#009b48" />
+    <polygon points="36.75,48.73 46.88,54.58 46.88,66.27 36.75,60.42" fill="#ff8a00" />
+    <polygon points="48.88,55.73 59.0,61.58 59.0,73.27 48.88,67.42" fill="#009b48" />
+    <polygon points="24.63,55.73 34.75,61.58 34.75,73.27 24.63,67.42" fill="#ffffff" />
+    <polygon points="36.75,62.73 46.88,68.58 46.88,80.27 36.75,74.42" fill="#009b48" />
+    <polygon points="48.88,69.73 59.0,75.58 59.0,87.27 48.88,81.42" fill="#d91e2a" />
+    <polygon points="24.63,69.73 34.75,75.58 34.75,87.27 24.63,81.42" fill="#009b48" />
+    <polygon points="36.75,76.73 46.88,82.58 46.88,94.27 36.75,88.42" fill="#0051ba" />
+    <polygon points="48.88,83.73 59.0,89.58 59.0,101.27 48.88,95.42" fill="#ffd500" />
+  </g>
+
+  <!-- Front-right face tiles -->
+  <g stroke="#0e1011" stroke-width="0.9" stroke-linejoin="round">
+    <polygon points="61.0,61.58 71.12,55.73 71.12,67.42 61.0,73.27" fill="#d91e2a" />
+    <polygon points="73.12,54.58 83.25,48.73 83.25,60.42 73.12,66.27" fill="#ffd500" />
+    <polygon points="85.25,47.58 95.37,41.73 95.37,53.42 85.25,59.27" fill="#d91e2a" />
+    <polygon points="61.0,75.58 71.12,69.73 71.12,81.42 61.0,87.27" fill="#0051ba" />
+    <polygon points="73.12,68.58 83.25,62.73 83.25,74.42 73.12,80.27" fill="#d91e2a" />
+    <polygon points="85.25,61.58 95.37,55.73 95.37,67.42 85.25,73.27" fill="#009b48" />
+    <polygon points="61.0,89.58 71.12,83.73 71.12,95.42 61.0,101.27" fill="#ff8a00" />
+    <polygon points="73.12,82.58 83.25,76.73 83.25,88.42 73.12,94.27" fill="#d91e2a" />
+    <polygon points="85.25,75.58 95.37,69.73 95.37,81.42 85.25,87.27" fill="#ffffff" />
+  </g>
+
+  <!-- Subtle glossy overlay -->
+  <polygon
+    points="60.0,19.0 96.37,40.0 96.37,82.0 60.0,103.0 23.63,82.0 23.63,40.0"
+    fill="url(#rc-sheen)"
+    pointer-events="none"
+  />
+</svg>

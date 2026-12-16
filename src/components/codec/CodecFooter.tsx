@@ -29,9 +29,9 @@ export function CodecFooter({
           <WaveformDisplay seed={7} animated={active} className="h-[24px] opacity-90" />
         </div>
         <div className="text-right text-[10px] leading-relaxed tracking-[0.2em] text-codec-green/55">
-          <span className="animate-blink">▮</span> STAGE 5 // LIVE SPEED
+          <span className="animate-blink">▮</span> CODEC LINK // 140.85 MHz
           <br />
-          <span className="hidden md:inline">CODEC // RUBIK-SIM v5.0</span>
+          <span className="hidden md:inline">SOLVER-SYS // ACTIVE</span>
         </div>
       </div>
       <div className="codec-divider" />
