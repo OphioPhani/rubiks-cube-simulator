@@ -77,6 +77,46 @@ export interface GoldEnvironmentResource {
   dispose: () => void;
 }
 
+const rendererEnvCache = new WeakMap<
+  WebGLRenderer,
+  { restoreVersion: number; resource: GoldEnvironmentResource }
+>();
+
+export function getOrCreateGoldStudioEnvironment(
+  renderer: WebGLRenderer,
+  restoreVersion: number
+): GoldEnvironmentResource | null {
+  try {
+    const ctx = renderer.getContext();
+    if (!ctx || ctx.isContextLost()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const cached = rendererEnvCache.get(renderer);
+  if (cached && cached.restoreVersion === restoreVersion) {
+    return cached.resource;
+  }
+  if (cached) {
+    cached.resource.dispose();
+    rendererEnvCache.delete(renderer);
+  }
+
+  const resource = createGoldStudioEnvironment(renderer);
+  rendererEnvCache.set(renderer, { restoreVersion, resource });
+  return resource;
+}
+
+export function disposeGoldStudioEnvironment(renderer: WebGLRenderer): void {
+  const cached = rendererEnvCache.get(renderer);
+  if (cached) {
+    cached.resource.dispose();
+    rendererEnvCache.delete(renderer);
+  }
+}
+
 export function createGoldStudioEnvironment(
   renderer: WebGLRenderer
 ): GoldEnvironmentResource {

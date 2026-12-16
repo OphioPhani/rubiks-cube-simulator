@@ -1,10 +1,29 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { Euler, PerspectiveCamera, Quaternion, Spherical, Vector3 } from 'three';
-import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE } from '../lib/cube';
+import { CUBIE_SIZE, STICKER_SIZE } from '../lib/cube';
 import type { CubieState } from '../lib/cubeState';
 import {
+  GEAR_SPACING,
+  gearPoses,
+  getGearPieceSpec,
+  type GearAnimationController,
+  type GearPieceState,
+} from '../lib/gearCube';
+import {
+  CENTER_BRIDGE_OFFSETS,
+  CENTER_CARRIER_RING_POINTS,
+  CORNER_PINION_HUB_POINTS,
+  getGearContoursForKind,
+  getGearStickerBasis,
+  INNER_SPUR_RING_POINTS,
+  type Point2D,
+} from '../lib/gearCubeShapes';
+import {
+  DEFAULT_INNER_BODY_COLOR,
+  getInnerBodyPalette,
+} from '../lib/innerBodyTheme';
+import {
   getPyraminxPieceSpec,
-  PYRAMINX_BODY_COLOR,
   pyraminxPoses,
   type PyraminxAnimationController,
   type PyraminxPieceState,
@@ -15,7 +34,6 @@ import {
   DEFAULT_MIRROR_COLOR_ID,
   getMirrorColorOption,
   getMirrorCubieSpec,
-  MIRROR_BODY_COLOR,
   MIRROR_TILE_OFFSET_EXTRA,
   MIRROR_TILE_THICKNESS,
   type CubeMode,
@@ -34,6 +52,8 @@ interface FallbackCubeCanvasProps {
   controllerRef: RefObject<AnimationController | null>;
   pyraminxPiecesRef?: RefObject<PyraminxPieceState[]>;
   pyraminxControllerRef?: RefObject<PyraminxAnimationController | null>;
+  gearPiecesRef?: RefObject<GearPieceState[]>;
+  gearControllerRef?: RefObject<GearAnimationController | null>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   resetSignalRef: RefObject<number>;
@@ -41,6 +61,7 @@ interface FallbackCubeCanvasProps {
   mirrorColor?: MirrorColorId;
   onControllerFinished: () => void;
   onPyraminxControllerFinished?: () => void;
+  onGearControllerFinished?: () => void;
 }
 
 const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
@@ -155,6 +176,8 @@ export function FallbackCubeCanvas({
   controllerRef,
   pyraminxPiecesRef,
   pyraminxControllerRef,
+  gearPiecesRef,
+  gearControllerRef,
   speedRef,
   dynamicSpeedRef,
   resetSignalRef,
@@ -162,11 +185,13 @@ export function FallbackCubeCanvas({
   mirrorColor = DEFAULT_MIRROR_COLOR_ID,
   onControllerFinished,
   onPyraminxControllerFinished,
+  onGearControllerFinished,
 }: FallbackCubeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onFinishedRef = useRef(onControllerFinished);
   const onPyraminxFinishedRef = useRef(onPyraminxControllerFinished);
+  const onGearFinishedRef = useRef(onGearControllerFinished);
   const cubeModeRef = useRef<CubeMode>(cubeMode);
   const mirrorColorRef = useRef<MirrorColorId>(mirrorColor);
 
@@ -177,6 +202,10 @@ export function FallbackCubeCanvas({
   useEffect(() => {
     onPyraminxFinishedRef.current = onPyraminxControllerFinished;
   }, [onPyraminxControllerFinished]);
+
+  useEffect(() => {
+    onGearFinishedRef.current = onGearControllerFinished;
+  }, [onGearControllerFinished]);
 
   useEffect(() => {
     cubeModeRef.current = cubeMode;
@@ -610,6 +639,8 @@ export function FallbackCubeCanvas({
 
       drawRingSet('back', cubeDepthZ, focal, cx, cy);
 
+      const bodyPalette = getInnerBodyPalette(DEFAULT_INNER_BODY_COLOR);
+
       if (cubeModeRef.current === 'master-pyraminx' && pyraminxPiecesRef) {
         const sortedPieces = pyraminxPiecesRef.current.map((piece) => {
           const spec = getPyraminxPieceSpec(piece.id);
@@ -704,7 +735,11 @@ export function FallbackCubeCanvas({
               0.35 * Math.max(0, tmpNormal.dot(lightA)) +
               0.18 * Math.max(0, tmpNormal.dot(lightB)) +
               0.12 * Math.max(0, tmpNormal.dot(lightC));
-            drawPoly([p0, p1, p2], getShadedHex(PYRAMINX_BODY_COLOR, shade), '#0a0f0c');
+            drawPoly(
+              [p0, p1, p2],
+              getShadedHex(bodyPalette.pyraminxBody, shade),
+              bodyPalette.pyraminxEdgeStroke
+            );
           }
 
           // Outer colored triangular stickers
@@ -748,6 +783,400 @@ export function FallbackCubeCanvas({
               0.1 * Math.max(0, tmpNormal.dot(lightB)) +
               0.06 * Math.max(0, tmpNormal.dot(lightC));
             drawPoly([p0, p1, p2], getShadedHex(sticker.color, shade), 'rgba(0,0,0,0.45)');
+          }
+        }
+
+        drawRingSet('front', cubeDepthZ, focal, cx, cy);
+        return;
+      }
+
+      if (cubeModeRef.current === 'gear-cube' && gearPiecesRef) {
+        const sortedGear = gearPiecesRef.current.map((piece) => {
+          const spec = getGearPieceSpec(piece.id);
+          const pose = gearPoses.get(piece.id);
+          if (pose) {
+            cubiePos.set(pose.position[0], pose.position[1], pose.position[2]);
+            cubieQuat.set(
+              pose.quaternion[0],
+              pose.quaternion[1],
+              pose.quaternion[2],
+              pose.quaternion[3]
+            );
+          } else {
+            cubiePos.set(
+              piece.position[0] * GEAR_SPACING,
+              piece.position[1] * GEAR_SPACING,
+              piece.position[2] * GEAR_SPACING
+            );
+            cubieQuat.set(
+              piece.quat[0],
+              piece.quat[1],
+              piece.quat[2],
+              piece.quat[3]
+            );
+          }
+          tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
+          return {
+            piece,
+            spec,
+            pos: [cubiePos.x, cubiePos.y, cubiePos.z] as [number, number, number],
+            quat: [cubieQuat.x, cubieQuat.y, cubieQuat.z, cubieQuat.w] as [
+              number,
+              number,
+              number,
+              number,
+            ],
+            distSq: tmpCam.lengthSq(),
+          };
+        });
+        sortedGear.sort((a, b) =>
+          Math.abs(b.distSq - a.distSq) > 1e-6
+            ? b.distSq - a.distSq
+            : a.piece.id.localeCompare(b.piece.id)
+        );
+
+        const projectGearContour = (
+          worldCenter: Vector3,
+          uVec: Vector3,
+          vVec: Vector3,
+          pts: readonly Point2D[],
+          offsetX = 0,
+          offsetY = 0
+        ): Array<{ x: number; y: number }> => {
+          const out: Array<{ x: number; y: number }> = [];
+          for (const [px, py] of pts) {
+            const pt = projectPoint(
+              tmpCorner
+                .copy(worldCenter)
+                .addScaledVector(uVec, px + offsetX)
+                .addScaledVector(vVec, py + offsetY),
+              focal,
+              cx,
+              cy
+            );
+            if (pt) out.push(pt);
+          }
+          return out;
+        };
+
+        // Pass 1: Recessed internal mechanical sub-assemblies (cores, spur rings, carrier tracks, corner pinions)
+        for (const item of sortedGear) {
+          cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+          cubieQuat.set(item.quat[0], item.quat[1], item.quat[2], item.quat[3]);
+
+          const halfCore =
+            item.spec.kind === 'corner'
+              ? 0.345
+              : item.spec.kind === 'edge'
+                ? 0.335
+                : 0.32;
+          const isEdge = item.spec.kind === 'edge';
+
+          for (const face of BOX_FACES) {
+            tmpNormal
+              .set(face.normal[0], face.normal[1], face.normal[2])
+              .applyQuaternion(cubieQuat);
+            tmpWorld
+              .copy(tmpNormal)
+              .multiplyScalar(halfCore)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam
+              .copy(tmpNormal)
+              .transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            tmpUVec
+              .set(face.u[0], face.u[1], face.u[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfCore);
+            tmpVVec
+              .set(face.v[0], face.v[1], face.v[2])
+              .applyQuaternion(cubieQuat)
+              .multiplyScalar(halfCore);
+
+            const c0 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c1 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c2 = projectPoint(
+              tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            const c3 = projectPoint(
+              tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec),
+              focal,
+              cx,
+              cy
+            );
+            if (!c0 || !c1 || !c2 || !c3) continue;
+
+            const coreShade =
+              0.55 +
+              0.38 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.2 * Math.max(0, tmpNormal.dot(lightB));
+            drawQuad(
+              [c0, c1, c2, c3],
+              getShadedHex(
+                isEdge ? bodyPalette.gearEdgeCoreFill : bodyPalette.gearCoreFill,
+                coreShade
+              ),
+              isEdge ? bodyPalette.gearEdgeCoreStroke : bodyPalette.gearOutline
+            );
+          }
+
+          if (item.spec.kind === 'center' || item.spec.kind === 'corner') {
+            for (const sticker of item.spec.stickers) {
+              tmpNormal
+                .set(sticker.normal[0], sticker.normal[1], sticker.normal[2])
+                .applyQuaternion(cubieQuat);
+              tmpWorld
+                .copy(tmpNormal)
+                .multiplyScalar(0.36)
+                .add(cubiePos);
+              tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+              tmpNegCenter.copy(tmpCenterCam).negate();
+              tmpNormalCam
+                .copy(tmpNormal)
+                .transformDirection(camera.matrixWorldInverse);
+              if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+              const basis = getGearStickerBasis(
+                item.spec.kind,
+                item.spec.homePosition,
+                sticker.normal
+              );
+              tmpUVec.copy(basis.right).applyQuaternion(cubieQuat);
+              tmpVVec.copy(basis.up).applyQuaternion(cubieQuat);
+
+              const mechShade =
+                0.68 +
+                0.45 * Math.max(0, tmpNormal.dot(lightA)) +
+                0.24 * Math.max(0, tmpNormal.dot(lightB)) +
+                0.14 * Math.max(0, tmpNormal.dot(lightC));
+
+              if (item.spec.kind === 'center') {
+                // 16-tooth gunmetal inner spur-gear ring behind surrounding pieces
+                tmpWorld.copy(tmpNormal).multiplyScalar(0.345).add(cubiePos);
+                const spurPts = projectGearContour(
+                  tmpWorld,
+                  tmpUVec,
+                  tmpVVec,
+                  INNER_SPUR_RING_POINTS
+                );
+                if (spurPts.length >= 3) {
+                  drawPoly(
+                    spurPts,
+                    getShadedHex(bodyPalette.gearGunmetal, mechShade),
+                    bodyPalette.gearOutline
+                  );
+                }
+
+                // Stepped carrier track ring
+                tmpWorld.copy(tmpNormal).multiplyScalar(0.365).add(cubiePos);
+                const trackPts = projectGearContour(
+                  tmpWorld,
+                  tmpUVec,
+                  tmpVVec,
+                  CENTER_CARRIER_RING_POINTS
+                );
+                if (trackPts.length >= 3) {
+                  drawPoly(
+                    trackPts,
+                    getShadedHex(bodyPalette.gearCharcoal, mechShade),
+                    bodyPalette.gearCharcoalStroke
+                  );
+                }
+
+                // 4 H-bridge yokes + gunmetal/silver center pin bosses
+                tmpWorld.copy(tmpNormal).multiplyScalar(0.382).add(cubiePos);
+                const bridgeFill = getShadedHex(bodyPalette.gearCharcoal, mechShade);
+                const pinFill = getShadedHex(bodyPalette.gearGunmetalPin, mechShade);
+                for (const [lx, ly] of CENTER_BRIDGE_OFFSETS) {
+                  const ang = Math.atan2(ly, lx);
+                  const cosA = Math.cos(ang);
+                  const sinA = Math.sin(ang);
+                  const halfR = 0.055;
+                  const halfT = 0.12;
+                  const rectCorners: Array<[number, number]> = [
+                    [-halfR, -halfT],
+                    [halfR, -halfT],
+                    [halfR, halfT],
+                    [-halfR, halfT],
+                  ];
+                  const lugPts: Array<{ x: number; y: number }> = [];
+                  for (const [rx, ry] of rectCorners) {
+                    const pt = projectPoint(
+                      tmpCorner
+                        .copy(tmpWorld)
+                        .addScaledVector(tmpUVec, lx + rx * cosA - ry * sinA)
+                        .addScaledVector(tmpVVec, ly + rx * sinA + ry * cosA),
+                      focal,
+                      cx,
+                      cy
+                    );
+                    if (pt) lugPts.push(pt);
+                  }
+                  if (lugPts.length >= 3) {
+                    drawPoly(lugPts, bridgeFill, bodyPalette.gearOutline);
+                  }
+
+                  const pinDia = 0.04;
+                  const pinPts: Array<{ x: number; y: number }> = [];
+                  for (const [px, py] of [
+                    [pinDia, 0],
+                    [0, pinDia],
+                    [-pinDia, 0],
+                    [0, -pinDia],
+                  ] as const) {
+                    const pt = projectPoint(
+                      tmpCorner
+                        .copy(tmpWorld)
+                        .addScaledVector(tmpUVec, lx + px)
+                        .addScaledVector(tmpVVec, ly + py),
+                      focal,
+                      cx,
+                      cy
+                    );
+                    if (pt) pinPts.push(pt);
+                  }
+                  if (pinPts.length >= 3) {
+                    drawPoly(pinPts, pinFill, bodyPalette.gearOutline);
+                  }
+                }
+              } else {
+                // Corner diagonal pinion boss + stepped inner pin inside pocket
+                tmpWorld.copy(tmpNormal).multiplyScalar(0.36).add(cubiePos);
+                const hubPts = projectGearContour(
+                  tmpWorld,
+                  tmpUVec,
+                  tmpVVec,
+                  CORNER_PINION_HUB_POINTS,
+                  0.21,
+                  0.21
+                );
+                if (hubPts.length >= 3) {
+                  drawPoly(
+                    hubPts,
+                    getShadedHex(bodyPalette.gearPinionFill, mechShade),
+                    bodyPalette.gearOutline
+                  );
+                }
+                const pinPts: Array<{ x: number; y: number }> = [];
+                for (const [px, py] of [
+                  [0.045, 0],
+                  [0, 0.045],
+                  [-0.045, 0],
+                  [0, -0.045],
+                ] as const) {
+                  const pt = projectPoint(
+                    tmpCorner
+                      .copy(tmpWorld)
+                      .addScaledVector(tmpUVec, 0.21 + px)
+                      .addScaledVector(tmpVVec, 0.21 + py),
+                    focal,
+                    cx,
+                    cy
+                  );
+                  if (pt) pinPts.push(pt);
+                }
+                if (pinPts.length >= 3) {
+                  drawPoly(
+                    pinPts,
+                    getShadedHex(bodyPalette.gearCharcoal, mechShade),
+                    bodyPalette.gearOutline
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        // Pass 2: Outer molded glossy-satin black housings and vivid colored gear panels
+        for (const item of sortedGear) {
+          cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+          cubieQuat.set(item.quat[0], item.quat[1], item.quat[2], item.quat[3]);
+
+          const contours = getGearContoursForKind(item.spec.kind);
+          const bodyDist = 0.422;
+          const tileDist = 0.448;
+
+          for (const sticker of item.spec.stickers) {
+            tmpNormal
+              .set(sticker.normal[0], sticker.normal[1], sticker.normal[2])
+              .applyQuaternion(cubieQuat);
+            tmpWorld
+              .copy(tmpNormal)
+              .multiplyScalar(tileDist)
+              .add(cubiePos);
+            tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+            tmpNegCenter.copy(tmpCenterCam).negate();
+            tmpNormalCam
+              .copy(tmpNormal)
+              .transformDirection(camera.matrixWorldInverse);
+            if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+            const basis = getGearStickerBasis(
+              item.spec.kind,
+              item.spec.homePosition,
+              sticker.normal
+            );
+            tmpUVec.copy(basis.right).applyQuaternion(cubieQuat);
+            tmpVVec.copy(basis.up).applyQuaternion(cubieQuat);
+
+            const bodyShade =
+              0.74 +
+              0.36 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.2 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.12 * Math.max(0, tmpNormal.dot(lightC));
+            const tileShade =
+              0.8 +
+              0.2 * Math.max(0, tmpNormal.dot(lightA)) +
+              0.09 * Math.max(0, tmpNormal.dot(lightB)) +
+              0.05 * Math.max(0, tmpNormal.dot(lightC));
+
+            // Molded inner body housing rim
+            tmpWorld.copy(tmpNormal).multiplyScalar(bodyDist).add(cubiePos);
+            const bodyPts = projectGearContour(
+              tmpWorld,
+              tmpUVec,
+              tmpVVec,
+              contours.body
+            );
+            if (bodyPts.length >= 3) {
+              drawPoly(
+                bodyPts,
+                getShadedHex(bodyPalette.gearHousing, bodyShade),
+                bodyPalette.gearHousingRimStroke
+              );
+            }
+
+            // Sculpted vivid colored gear panel on top
+            tmpWorld.copy(tmpNormal).multiplyScalar(tileDist).add(cubiePos);
+            const tilePts = projectGearContour(
+              tmpWorld,
+              tmpUVec,
+              tmpVVec,
+              contours.tile
+            );
+            if (tilePts.length >= 3) {
+              drawPoly(
+                tilePts,
+                getShadedHex(sticker.color, tileShade),
+                'rgba(8, 10, 14, 0.72)'
+              );
+            }
           }
         }
 
@@ -884,7 +1313,11 @@ export function FallbackCubeCanvas({
               0.35 * Math.max(0, tmpNormal.dot(lightA)) +
               0.18 * Math.max(0, tmpNormal.dot(lightB)) +
               0.12 * Math.max(0, tmpNormal.dot(lightC));
-            drawQuad([c0, c1, c2, c3], getShadedHex(MIRROR_BODY_COLOR, shade), '#050607');
+            drawQuad(
+              [c0, c1, c2, c3],
+              getShadedHex(bodyPalette.mirrorBody, shade),
+              bodyPalette.mirrorEdgeStroke
+            );
           }
 
           for (const outerFace of spec.outerFaces) {
@@ -1049,7 +1482,11 @@ export function FallbackCubeCanvas({
             0.35 * Math.max(0, tmpNormal.dot(lightA)) +
             0.18 * Math.max(0, tmpNormal.dot(lightB)) +
             0.12 * Math.max(0, tmpNormal.dot(lightC));
-          drawQuad([c0, c1, c2, c3], getShadedHex(PLASTIC_COLOR, shade), '#0a0f0c');
+          drawQuad(
+            [c0, c1, c2, c3],
+            getShadedHex(bodyPalette.rubikPlastic, shade),
+            bodyPalette.rubikEdgeStroke
+          );
         }
 
         // Draw visible stickers on top of plastic faces
@@ -1219,6 +1656,20 @@ export function FallbackCubeCanvas({
         }
       }
 
+      const gearController = gearControllerRef?.current;
+      if (gearController && !gearController.isDone) {
+        const gearFinished = dynamicSpeedRef.current
+          ? gearController.update(dt, { speed: speedRef.current })
+          : gearController.update(dt);
+        if (gearFinished) {
+          onGearFinishedRef.current?.();
+        } else {
+          for (const [id, pose] of gearController.getPoses()) {
+            gearPoses.set(id, pose);
+          }
+        }
+      }
+
       renderScene();
     };
 
@@ -1239,6 +1690,8 @@ export function FallbackCubeCanvas({
     controllerRef,
     cubiesRef,
     dynamicSpeedRef,
+    gearControllerRef,
+    gearPiecesRef,
     pyraminxControllerRef,
     pyraminxPiecesRef,
     resetSignalRef,

@@ -6,12 +6,12 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Cubie as CubieType, CubieSticker } from '../lib/cube';
-import { CUBIE_SIZE, PLASTIC_COLOR, STICKER_SIZE, STICKER_THICKNESS } from '../lib/cube';
+import { CUBIE_SIZE, STICKER_SIZE, STICKER_THICKNESS } from '../lib/cube';
 import { getMirrorGoldMaterial } from '../lib/goldEnvironment';
+import { subscribeInnerBodyColor } from '../lib/innerBodyTheme';
 import {
   DEFAULT_CUBE_MODE,
   getMirrorCubieSpec,
-  MIRROR_BODY_COLOR,
   MIRROR_TILE_THICKNESS,
   type CubeMode,
 } from '../lib/mirrorCube';
@@ -36,15 +36,18 @@ const stickerGeometry = new RoundedBoxGeometry(
 );
 
 const plasticMaterial = new MeshStandardMaterial({
-  color: PLASTIC_COLOR,
   roughness: 0.4,
   metalness: 0.08,
 });
 
 const mirrorBodyMaterial = new MeshStandardMaterial({
-  color: MIRROR_BODY_COLOR,
   roughness: 0.42,
   metalness: 0.15,
+});
+
+subscribeInnerBodyColor((_color, palette) => {
+  plasticMaterial.color.set(palette.rubikPlastic);
+  mirrorBodyMaterial.color.set(palette.mirrorBody);
 });
 
 const mirrorBodyGeometries = new Map<string, RoundedBoxGeometry>();

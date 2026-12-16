@@ -7,9 +7,9 @@ import {
   Object3D,
   Shape,
 } from 'three';
+import { subscribeInnerBodyColor } from '../lib/innerBodyTheme';
 import {
   MASTER_PYRAMINX_SPECS,
-  PYRAMINX_BODY_COLOR,
   PYRAMINX_FACE_COLORS,
   PYRAMINX_STICKER_RADIUS,
   registerPyraminxPieceVisual,
@@ -19,9 +19,12 @@ import {
 } from '../lib/masterPyraminx';
 
 const bodyMaterial = new MeshStandardMaterial({
-  color: PYRAMINX_BODY_COLOR,
   roughness: 0.38,
   metalness: 0.08,
+});
+
+subscribeInnerBodyColor((_color, palette) => {
+  bodyMaterial.color.set(palette.pyraminxBody);
 });
 
 const stickerMaterials = new Map<string, MeshStandardMaterial>();
