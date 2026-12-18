@@ -1,20 +1,18 @@
 import type { Face, Move } from '../cubeState';
-import { composeMoves } from '../cubeMoves';
+import { optimize3x3Moves } from '../solvers/optimizeMoves';
 import type { CubieModel } from './cubieModel';
 import {
   allMoves,
   applyMoveToModel,
   applyMovesToModel,
   cornerOrientationCoord,
-  cornerPermutationCoord,
   createSolvedCubieModel,
   edgeOrientationCoord,
-  edgePermutationCoord,
   isModelSolved,
   phase2Moves,
   udSliceCoord,
 } from './cubieModel';
-import { coPrune, cpPrune, eoPrune, epPrune, udPrune } from './pruningTables';
+import { epPrune } from './pruningTables';
 
 export interface SolveResult {
   moves: Move[];
@@ -25,10 +23,10 @@ export interface SolveResult {
   ms: number;
 }
 
-const ALL_MOVES: Move[] = allMoves();
-const P2_MOVES: Move[] = phase2Moves();
-const NUM_ALL_MOVES = ALL_MOVES.length; // 18
-const NUM_P2_MOVES = P2_MOVES.length; // 10
+export const ALL_KOCIEMBA_MOVES: Move[] = allMoves();
+export const P2_KOCIEMBA_MOVES: Move[] = phase2Moves();
+const NUM_ALL_MOVES = ALL_KOCIEMBA_MOVES.length; // 18
+const NUM_P2_MOVES = P2_KOCIEMBA_MOVES.length; // 10
 
 const FACE_ORDER: Record<Face, number> = {
   U: 0,
@@ -39,21 +37,35 @@ const FACE_ORDER: Record<Face, number> = {
   L: 5,
 };
 
-const ALL_MOVE_FACE_IDX = ALL_MOVES.map((m) => FACE_ORDER[m.face]);
-const P2_MOVE_FACE_IDX = P2_MOVES.map((m) => FACE_ORDER[m.face]);
-const SOLVED_UD_SLICE = udSliceCoord(createSolvedCubieModel()); // 494
+export const ALL_MOVE_FACE_IDX = ALL_KOCIEMBA_MOVES.map((m) => FACE_ORDER[m.face]);
+export const ALL_MOVE_TURN = ALL_KOCIEMBA_MOVES.map((m) => m.turn);
+export const P2_MOVE_FACE_IDX = P2_KOCIEMBA_MOVES.map((m) => FACE_ORDER[m.face]);
+export const P2_MOVE_TURN = P2_KOCIEMBA_MOVES.map((m) => m.turn);
+export const P2_TO_ALL_IDX = P2_KOCIEMBA_MOVES.map((m) =>
+  ALL_KOCIEMBA_MOVES.findIndex((x) => x.face === m.face && x.turn === m.turn)
+);
+export const SOLVED_UD_SLICE = udSliceCoord(createSolvedCubieModel()); // 494
 
 const INFINITY = 1e9;
+const DIVS_8 = [5040, 720, 120, 24, 6, 2, 1, 1] as const;
+const DIVS_4 = [6, 2, 1, 1] as const;
 
-interface SolverTables {
+export interface FastKociembaTables {
   coMove: Int32Array;
   eoMove: Int32Array;
   udMove: Int32Array;
-  p2CornerPerm: number[][];
-  p2EdgePerm: number[][];
+  eoUdPrune: Uint8Array;
+  coUdPrune: Uint8Array;
+  cpMove: Uint16Array;
+  ep8Move: Uint16Array;
+  udPermMove: Uint8Array;
+  cpUdPrune: Uint8Array;
+  epPrune: Int32Array;
+  allCpPerm: number[][];
+  allEpPerm: number[][];
 }
 
-let cachedTables: SolverTables | null = null;
+let cachedTables: FastKociembaTables | null = null;
 
 function nCr(n: number, r: number): number {
   if (r < 0 || r > n) return 0;
@@ -118,141 +130,17 @@ function decodeUdSlice(coord: number): CubieModel {
   let udIdx = 0;
   let otherIdx = 0;
   for (let p = 0; p < 12; p++) {
-    if (chosen.has(p)) {
-      newEp[p] = udEdgeIds[udIdx++];
-    } else {
-      newEp[p] = otherEdgeIds[otherIdx++];
-    }
+    newEp[p] = chosen.has(p) ? udEdgeIds[udIdx++] : otherEdgeIds[otherIdx++];
   }
   model.ep = newEp;
   return model;
 }
 
-function getTables(): SolverTables {
-  if (cachedTables) return cachedTables;
-
-  const coMove = new Int32Array(2187 * NUM_ALL_MOVES);
-  for (let c = 0; c < 2187; c++) {
-    const m = decodeCornerOrientation(c);
-    const base = c * NUM_ALL_MOVES;
-    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
-      coMove[base + mi] = cornerOrientationCoord(applyMoveToModel(m, ALL_MOVES[mi]));
-    }
-  }
-
-  const eoMove = new Int32Array(2048 * NUM_ALL_MOVES);
-  for (let c = 0; c < 2048; c++) {
-    const m = decodeEdgeOrientation(c);
-    const base = c * NUM_ALL_MOVES;
-    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
-      eoMove[base + mi] = edgeOrientationCoord(applyMoveToModel(m, ALL_MOVES[mi]));
-    }
-  }
-
-  const udMove = new Int32Array(495 * NUM_ALL_MOVES);
-  for (let c = 0; c < 495; c++) {
-    const m = decodeUdSlice(c);
-    const base = c * NUM_ALL_MOVES;
-    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
-      udMove[base + mi] = udSliceCoord(applyMoveToModel(m, ALL_MOVES[mi]));
-    }
-  }
-
-  const solved = createSolvedCubieModel();
-  const p2CornerPerm: number[][] = [];
-  const p2EdgePerm: number[][] = [];
-  for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
-    const after = applyMoveToModel(solved, P2_MOVES[mi]);
-    p2CornerPerm.push(after.cp);
-    p2EdgePerm.push(after.ep);
-  }
-
-  cachedTables = { coMove, eoMove, udMove, p2CornerPerm, p2EdgePerm };
-  return cachedTables;
-}
-
-function isRedundantFace(faceIdx: number, lastFaceIdx: number): boolean {
-  if (lastFaceIdx < 0) return false;
-  if (faceIdx === lastFaceIdx) return true;
-  // Canonical ordering for commuting opposite faces: U before D, F before B, R before L
-  return lastFaceIdx === faceIdx + 1 && faceIdx % 2 === 0;
-}
-
-function phase1Search(
-  co: number,
-  eo: number,
-  ud: number,
-  g: number,
-  bound: number,
-  lastFaceIdx: number,
-  path: number[],
-  tables: SolverTables
-): number {
-  const h = Math.max(coPrune[co], eoPrune[eo], udPrune[ud]);
-  const f = g + h;
-  if (f > bound) return f;
-  if (co === 0 && eo === 0 && ud === SOLVED_UD_SLICE) {
-    return -1; // Found
-  }
-
-  let minNext = INFINITY;
-  const coBase = co * NUM_ALL_MOVES;
-  const eoBase = eo * NUM_ALL_MOVES;
-  const udBase = ud * NUM_ALL_MOVES;
-
-  for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
-    const faceIdx = ALL_MOVE_FACE_IDX[mi];
-    if (isRedundantFace(faceIdx, lastFaceIdx)) continue;
-
-    path.push(mi);
-    const res = phase1Search(
-      tables.coMove[coBase + mi],
-      tables.eoMove[eoBase + mi],
-      tables.udMove[udBase + mi],
-      g + 1,
-      bound,
-      faceIdx,
-      path,
-      tables
-    );
-    if (res === -1) return -1;
-    if (res < minNext) minNext = res;
-    path.pop();
-  }
-
-  return minNext;
-}
-
-function solvePhase1(model: CubieModel, tables: SolverTables): Move[] | null {
-  const co = cornerOrientationCoord(model);
-  const eo = edgeOrientationCoord(model);
-  const ud = udSliceCoord(model);
-
-  if (co === 0 && eo === 0 && ud === SOLVED_UD_SLICE) {
-    return [];
-  }
-
-  const maxDepth = 12;
-  let bound = Math.max(coPrune[co], eoPrune[eo], udPrune[ud]);
-  const path: number[] = [];
-
-  while (bound <= maxDepth) {
-    path.length = 0;
-    const res = phase1Search(co, eo, ud, 0, bound, -1, path, tables);
-    if (res === -1) {
-      return path.map((mi) => ALL_MOVES[mi]);
-    }
-    if (res >= INFINITY) return null;
-    bound = res;
-  }
-  return null;
-}
-
-function rankCornerPerm(cp: number[]): number {
+export function rank8Perm(arr: readonly number[]): number {
   let rank = 0;
   let usedMask = 0;
   for (let i = 0; i < 8; i++) {
-    const v = cp[i];
+    const v = arr[i];
     let smaller = 0;
     for (let j = 0; j < v; j++) {
       if ((usedMask & (1 << j)) === 0) smaller++;
@@ -263,121 +151,286 @@ function rankCornerPerm(cp: number[]): number {
   return rank;
 }
 
-function rankPhase2EdgePerm(ep: number[]): number {
-  let udRank = 0;
-  let udMask = 0;
-  for (let i = 8; i < 12; i++) {
-    const v = ep[i] - 8;
-    let smaller = 0;
-    for (let j = 0; j < v; j++) {
-      if ((udMask & (1 << j)) === 0) smaller++;
-    }
-    udRank = udRank * (12 - i) + smaller;
-    udMask |= 1 << v;
-  }
-
-  let otherRank = 0;
-  let otherMask = 0;
+export function unrank8Perm(rank: number): number[] {
+  const avail = [0, 1, 2, 3, 4, 5, 6, 7];
+  const out = new Array<number>(8);
+  let r = rank;
   for (let i = 0; i < 8; i++) {
-    const v = ep[i];
+    const idx = (r / DIVS_8[i]) | 0;
+    r %= DIVS_8[i];
+    out[i] = avail.splice(idx, 1)[0];
+  }
+  return out;
+}
+
+export function rank4Perm(a: number, b: number, c: number, d: number): number {
+  const arr = [a, b, c, d];
+  let rank = 0;
+  let usedMask = 0;
+  for (let i = 0; i < 4; i++) {
+    const v = arr[i];
     let smaller = 0;
     for (let j = 0; j < v; j++) {
-      if ((otherMask & (1 << j)) === 0) smaller++;
+      if ((usedMask & (1 << j)) === 0) smaller++;
     }
-    otherRank = otherRank * (8 - i) + smaller;
-    otherMask |= 1 << v;
+    rank = rank * (4 - i) + smaller;
+    usedMask |= 1 << v;
   }
-
-  return udRank * 40320 + otherRank;
+  return rank;
 }
 
-function phase2Search(
-  cp: number[],
-  ep: number[],
-  g: number,
-  bound: number,
+function unrank4Perm(rank: number): [number, number, number, number] {
+  const avail = [0, 1, 2, 3];
+  const out = [0, 0, 0, 0];
+  let r = rank;
+  for (let i = 0; i < 4; i++) {
+    const idx = (r / DIVS_4[i]) | 0;
+    r %= DIVS_4[i];
+    out[i] = avail.splice(idx, 1)[0];
+  }
+  return out as [number, number, number, number];
+}
+
+function buildPhase12DPrune(
+  sizeA: number,
+  moveA: Int32Array,
+  udMove: Int32Array
+): Uint8Array {
+  const size = sizeA * 495;
+  const dist = new Uint8Array(size).fill(255);
+  const q = new Int32Array(size);
+  let head = 0;
+  let tail = 0;
+  dist[SOLVED_UD_SLICE] = 0;
+  q[tail++] = SOLVED_UD_SLICE;
+
+  while (head < tail) {
+    const idx = q[head++];
+    const a = (idx / 495) | 0;
+    const u = idx - a * 495;
+    const d = dist[idx] + 1;
+    const aBase = a * NUM_ALL_MOVES;
+    const uBase = u * NUM_ALL_MOVES;
+
+    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
+      const nidx = moveA[aBase + mi] * 495 + udMove[uBase + mi];
+      if (dist[nidx] === 255) {
+        dist[nidx] = d;
+        q[tail++] = nidx;
+      }
+    }
+  }
+  return dist;
+}
+
+export function getFastKociembaTables(): FastKociembaTables {
+  if (cachedTables) return cachedTables;
+
+  const coMove = new Int32Array(2187 * NUM_ALL_MOVES);
+  for (let c = 0; c < 2187; c++) {
+    const m = decodeCornerOrientation(c);
+    const base = c * NUM_ALL_MOVES;
+    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
+      coMove[base + mi] = cornerOrientationCoord(
+        applyMoveToModel(m, ALL_KOCIEMBA_MOVES[mi])
+      );
+    }
+  }
+
+  const eoMove = new Int32Array(2048 * NUM_ALL_MOVES);
+  for (let c = 0; c < 2048; c++) {
+    const m = decodeEdgeOrientation(c);
+    const base = c * NUM_ALL_MOVES;
+    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
+      eoMove[base + mi] = edgeOrientationCoord(
+        applyMoveToModel(m, ALL_KOCIEMBA_MOVES[mi])
+      );
+    }
+  }
+
+  const udMove = new Int32Array(495 * NUM_ALL_MOVES);
+  for (let c = 0; c < 495; c++) {
+    const m = decodeUdSlice(c);
+    const base = c * NUM_ALL_MOVES;
+    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
+      udMove[base + mi] = udSliceCoord(applyMoveToModel(m, ALL_KOCIEMBA_MOVES[mi]));
+    }
+  }
+
+  const eoUdPrune = buildPhase12DPrune(2048, eoMove, udMove);
+  const coUdPrune = buildPhase12DPrune(2187, coMove, udMove);
+
+  const solved = createSolvedCubieModel();
+  const allCpPerm = ALL_KOCIEMBA_MOVES.map(
+    (mv) => applyMoveToModel(solved, mv).cp
+  );
+  const allEpPerm = ALL_KOCIEMBA_MOVES.map(
+    (mv) => applyMoveToModel(solved, mv).ep
+  );
+  const p2CpPerm = P2_KOCIEMBA_MOVES.map(
+    (mv) => applyMoveToModel(solved, mv).cp
+  );
+  const p2EpPerm = P2_KOCIEMBA_MOVES.map(
+    (mv) => applyMoveToModel(solved, mv).ep
+  );
+
+  const cpMove = new Uint16Array(40320 * NUM_P2_MOVES);
+  const ep8Move = new Uint16Array(40320 * NUM_P2_MOVES);
+  const tmpC = new Array<number>(8);
+  const tmpE = new Array<number>(8);
+  for (let r = 0; r < 40320; r++) {
+    const perm = unrank8Perm(r);
+    const base = r * NUM_P2_MOVES;
+    for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
+      const cP = p2CpPerm[mi];
+      const eP = p2EpPerm[mi];
+      for (let q = 0; q < 8; q++) {
+        tmpC[q] = perm[cP[q]];
+        tmpE[q] = perm[eP[q]];
+      }
+      cpMove[base + mi] = rank8Perm(tmpC);
+      ep8Move[base + mi] = rank8Perm(tmpE);
+    }
+  }
+
+  const udPermMove = new Uint8Array(24 * NUM_P2_MOVES);
+  for (let r = 0; r < 24; r++) {
+    const perm = unrank4Perm(r);
+    const base = r * NUM_P2_MOVES;
+    for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
+      const eP = p2EpPerm[mi];
+      udPermMove[base + mi] = rank4Perm(
+        perm[eP[8] - 8],
+        perm[eP[9] - 8],
+        perm[eP[10] - 8],
+        perm[eP[11] - 8]
+      );
+    }
+  }
+
+  const cpUdPrune = new Uint8Array(40320 * 24).fill(255);
+  {
+    const q = new Int32Array(40320 * 24);
+    let head = 0;
+    let tail = 0;
+    cpUdPrune[0] = 0;
+    q[tail++] = 0;
+
+    while (head < tail) {
+      const idx = q[head++];
+      const cp = (idx / 24) | 0;
+      const u = idx - cp * 24;
+      const d = cpUdPrune[idx] + 1;
+      const cpBase = cp * NUM_P2_MOVES;
+      const uBase = u * NUM_P2_MOVES;
+
+      for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
+        const nidx = cpMove[cpBase + mi] * 24 + udPermMove[uBase + mi];
+        if (cpUdPrune[nidx] === 255) {
+          cpUdPrune[nidx] = d;
+          q[tail++] = nidx;
+        }
+      }
+    }
+  }
+
+  cachedTables = {
+    coMove,
+    eoMove,
+    udMove,
+    eoUdPrune,
+    coUdPrune,
+    cpMove,
+    ep8Move,
+    udPermMove,
+    cpUdPrune,
+    epPrune,
+    allCpPerm,
+    allEpPerm,
+  };
+  return cachedTables;
+}
+
+export function isRedundantFace(faceIdx: number, lastFaceIdx: number): boolean {
+  if (lastFaceIdx < 0) return false;
+  if (faceIdx === lastFaceIdx) return true;
+  // Canonical ordering for commuting opposite faces: U before D, F before B, R before L
+  return lastFaceIdx === faceIdx + 1 && faceIdx % 2 === 0;
+}
+
+function solveFastPhase2(
+  cpArr: readonly number[],
+  epArr: readonly number[],
+  maxDepth: number,
   lastFaceIdx: number,
-  path: number[],
-  tables: SolverTables
-): number {
-  const cpRank = rankCornerPerm(cp);
-  const epRank = rankPhase2EdgePerm(ep);
-  const h = Math.max(cpPrune[cpRank], epPrune[epRank]);
-  const f = g + h;
-  if (f > bound) return f;
-  if (cpRank === 0 && epRank === 0) {
-    return -1; // Found
-  }
+  tables: FastKociembaTables,
+  nodeBudget = INFINITY
+): number[] | null {
+  const cp0 = rank8Perm(cpArr);
+  const ep80 = rank8Perm(epArr);
+  const u0 = rank4Perm(epArr[8] - 8, epArr[9] - 8, epArr[10] - 8, epArr[11] - 8);
+  const h0 = Math.max(
+    tables.cpUdPrune[cp0 * 24 + u0],
+    tables.epPrune[u0 * 40320 + ep80]
+  );
+  if (h0 > maxDepth) return null;
+  if (cp0 === 0 && ep80 === 0 && u0 === 0) return [];
 
-  let minNext = INFINITY;
-  const nextCp = new Array<number>(8);
-  const nextEp = new Array<number>(12);
-
-  for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
-    const faceIdx = P2_MOVE_FACE_IDX[mi];
-    if (isRedundantFace(faceIdx, lastFaceIdx)) continue;
-
-    const cPerm = tables.p2CornerPerm[mi];
-    const ePerm = tables.p2EdgePerm[mi];
-    for (let q = 0; q < 8; q++) nextCp[q] = cp[cPerm[q]];
-    for (let q = 0; q < 12; q++) nextEp[q] = ep[ePerm[q]];
-
-    path.push(mi);
-    const res = phase2Search(
-      nextCp,
-      nextEp,
-      g + 1,
-      bound,
-      faceIdx,
-      path,
-      tables
-    );
-    if (res === -1) return -1;
-    if (res < minNext) minNext = res;
-    path.pop();
-  }
-
-  return minNext;
-}
-
-function solvePhase2(model: CubieModel, tables: SolverTables): Move[] | null {
-  if (isModelSolved(model)) {
-    return [];
-  }
-
-  const cpRank = cornerPermutationCoord(model);
-  const epRank = edgePermutationCoord(model);
-  const maxDepth = 18;
-  let bound = Math.max(cpPrune[cpRank], epPrune[epRank]);
   const path: number[] = [];
+  let nodes = 0;
 
+  function dfs(
+    cp: number,
+    ep8: number,
+    u: number,
+    g: number,
+    bound: number,
+    lf: number
+  ): number {
+    if (++nodes > nodeBudget) return INFINITY;
+    const h = Math.max(
+      tables.cpUdPrune[cp * 24 + u],
+      tables.epPrune[u * 40320 + ep8]
+    );
+    const f = g + h;
+    if (f > bound) return f;
+    if (cp === 0 && ep8 === 0 && u === 0) return -1;
+
+    let minNext = INFINITY;
+    const cpBase = cp * NUM_P2_MOVES;
+    const epBase = ep8 * NUM_P2_MOVES;
+    const uBase = u * NUM_P2_MOVES;
+
+    for (let mi = 0; mi < NUM_P2_MOVES; mi++) {
+      const fi = P2_MOVE_FACE_IDX[mi];
+      if (isRedundantFace(fi, lf)) continue;
+      path.push(mi);
+      const res = dfs(
+        tables.cpMove[cpBase + mi],
+        tables.ep8Move[epBase + mi],
+        tables.udPermMove[uBase + mi],
+        g + 1,
+        bound,
+        fi
+      );
+      if (res === -1) return -1;
+      if (res < minNext) minNext = res;
+      path.pop();
+      if (nodes > nodeBudget) return INFINITY;
+    }
+
+    return minNext;
+  }
+
+  let bound = h0;
   while (bound <= maxDepth) {
     path.length = 0;
-    const res = phase2Search(model.cp, model.ep, 0, bound, -1, path, tables);
-    if (res === -1) {
-      return path.map((mi) => P2_MOVES[mi]);
-    }
+    const res = dfs(cp0, ep80, u0, 0, bound, lastFaceIdx);
+    if (res === -1) return [...path];
     if (res >= INFINITY) return null;
     bound = res;
   }
   return null;
-}
-
-function simplifyMoveSequence(moves: Move[]): Move[] {
-  const simplified: Move[] = [];
-  for (const move of moves) {
-    const prev = simplified[simplified.length - 1];
-    if (prev && prev.face === move.face) {
-      simplified.pop();
-      const combined = composeMoves(prev, move);
-      if (combined) {
-        simplified.push(combined);
-      }
-    } else {
-      simplified.push(move);
-    }
-  }
-  return simplified;
 }
 
 export function solveKociemba(model: CubieModel): SolveResult | null {
@@ -393,41 +446,131 @@ export function solveKociemba(model: CubieModel): SolveResult | null {
     };
   }
 
-  const tables = getTables();
+  const tables = getFastKociembaTables();
+  const co0 = cornerOrientationCoord(model);
+  const eo0 = edgeOrientationCoord(model);
+  const ud0 = udSliceCoord(model);
 
-  const p1Moves = solvePhase1(model, tables);
-  if (!p1Moves) return null;
+  const cpStack: number[][] = Array.from({ length: 16 }, () => new Array<number>(8));
+  const epStack: number[][] = Array.from({ length: 16 }, () => new Array<number>(12));
+  for (let i = 0; i < 8; i++) cpStack[0][i] = model.cp[i];
+  for (let i = 0; i < 12; i++) epStack[0][i] = model.ep[i];
 
-  const p1Model = applyMovesToModel(model, p1Moves);
-  if (
-    cornerOrientationCoord(p1Model) !== 0 ||
-    edgeOrientationCoord(p1Model) !== 0 ||
-    udSliceCoord(p1Model) !== SOLVED_UD_SLICE
-  ) {
+  let bestP1Len = 0;
+  let bestP2Len = 0;
+  let bestMoves: Move[] | null = null;
+  let bestLen = 99;
+  const p1Path: number[] = [];
+
+  const minDepth = Math.max(
+    tables.eoUdPrune[eo0 * 495 + ud0],
+    tables.coUdPrune[co0 * 495 + ud0]
+  );
+
+  const TARGET_OPTIMAL_LEN = 19;
+  const TIME_BUDGET_MS = 45;
+
+  function dfsPhase1(
+    co: number,
+    eo: number,
+    ud: number,
+    g: number,
+    bound: number,
+    lf: number
+  ): boolean {
+    if (g === bound) {
+      if (co === 0 && eo === 0 && ud === SOLVED_UD_SLICE) {
+        const maxP2 = Math.min(bestMoves ? bestLen - 1 - g : 18, 18);
+        const p2 = solveFastPhase2(
+          cpStack[g],
+          epStack[g],
+          maxP2,
+          lf,
+          tables,
+          bestMoves ? 25000 : INFINITY
+        );
+        if (p2 !== null) {
+          const raw: Move[] = [
+            ...p1Path.map((i) => ALL_KOCIEMBA_MOVES[i]),
+            ...p2.map((i) => P2_KOCIEMBA_MOVES[i]),
+          ];
+          const opt = optimize3x3Moves(raw);
+          if (opt.length < bestLen) {
+            bestMoves = opt;
+            bestLen = opt.length;
+            bestP1Len = p1Path.length;
+            bestP2Len = p2.length;
+          }
+          if (bestLen <= TARGET_OPTIMAL_LEN) return true;
+        }
+        if (bestMoves && performance.now() - startTime >= TIME_BUDGET_MS) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const curCp = cpStack[g];
+    const nxtCp = cpStack[g + 1];
+    const curEp = epStack[g];
+    const nxtEp = epStack[g + 1];
+    const coBase = co * NUM_ALL_MOVES;
+    const eoBase = eo * NUM_ALL_MOVES;
+    const udBase = ud * NUM_ALL_MOVES;
+
+    for (let mi = 0; mi < NUM_ALL_MOVES; mi++) {
+      const fi = ALL_MOVE_FACE_IDX[mi];
+      if (isRedundantFace(fi, lf)) continue;
+
+      const nco = tables.coMove[coBase + mi];
+      const neo = tables.eoMove[eoBase + mi];
+      const nud = tables.udMove[udBase + mi];
+      const nh = Math.max(
+        tables.eoUdPrune[neo * 495 + nud],
+        tables.coUdPrune[nco * 495 + nud]
+      );
+      if (g + 1 + nh > bound) continue;
+
+      const cP = tables.allCpPerm[mi];
+      const eP = tables.allEpPerm[mi];
+      for (let q = 0; q < 8; q++) nxtCp[q] = curCp[cP[q]];
+      for (let q = 0; q < 12; q++) nxtEp[q] = curEp[eP[q]];
+
+      p1Path.push(mi);
+      const stop = dfsPhase1(nco, neo, nud, g + 1, bound, fi);
+      p1Path.pop();
+      if (stop) return true;
+    }
+    return false;
+  }
+
+  for (let depth = minDepth; depth <= 12; depth++) {
+    if (bestMoves && depth >= bestLen) break;
+    if (bestMoves && performance.now() - startTime >= TIME_BUDGET_MS) break;
+    p1Path.length = 0;
+    if (dfsPhase1(co0, eo0, ud0, 0, depth, -1)) break;
+  }
+
+  if (!bestMoves) {
     return null;
   }
 
-  const p2Moves = solvePhase2(p1Model, tables);
-  if (!p2Moves) return null;
-
-  const allMovesSeq = simplifyMoveSequence([...p1Moves, ...p2Moves]);
-
-  const finalModel = applyMovesToModel(model, allMovesSeq);
+  const finalModel = applyMovesToModel(model, bestMoves);
   if (!isModelSolved(finalModel)) {
     return null;
   }
 
   const endTime = performance.now();
   return {
-    moves: allMovesSeq,
-    notation: allMovesSeq
+    moves: bestMoves,
+    notation: (bestMoves as Move[])
       .map((m) => {
         const t = m.turn === 2 ? '2' : m.turn === 3 ? "'" : '';
         return `${m.face}${t}`;
       })
       .join(' '),
-    phase1Moves: p1Moves.length,
-    phase2MovesCount: p2Moves.length,
+    phase1Moves: bestP1Len,
+    phase2MovesCount: bestP2Len,
     verified: false,
     ms: endTime - startTime,
   };

@@ -18,7 +18,6 @@ import {
   isGearSolved,
   registerGearCoreVisual,
   registerGearPieceVisual,
-  solveGearFromScramble,
   syncGearTransforms,
   unregisterGearCoreVisual,
   unregisterGearPieceVisual,
@@ -26,6 +25,7 @@ import {
   type GearDir,
   type GearMove,
 } from './src/lib/gearCube';
+import { solveGearCubeState } from './src/lib/solvers';
 import {
   CENTER_BODY_POINTS,
   CENTER_CARRIER_RING_POINTS,
@@ -237,7 +237,9 @@ function runTests(): void {
       const scrambled = applyGearMoves(solved, scramble.moves);
       assert(!isGearSolved(scrambled), 'Scrambled Gear Cube must not be solved');
 
-      const solution = solveGearFromScramble(scramble.moves);
+      const result = solveGearCubeState(scrambled);
+      assert(result.verified, 'State solver must verify solution');
+      const solution = result.moves;
       assert(solution.length > 0, 'Solution must be non-empty');
       assert(verifyGearSolution(scrambled, solution), 'Solution must verify back to solved');
 

@@ -45,6 +45,20 @@ import {
   type RawCubeOrientationInput,
 } from '../lib/orientationStore';
 import type { AnimationController } from '../lib/rotationEngine';
+import {
+  twistyPoses,
+  type TwistyAnimationController,
+  type TwistyPieceState,
+} from '../lib/puzzles/genericEngine';
+import { subdivideFaceWithPillow } from '../lib/puzzles/polyhedron';
+import {
+  getTwistyPuzzleDefinition,
+  isGenericPuzzleMode,
+} from '../lib/puzzles/registry';
+import type {
+  PolygonFace,
+  TwistyPieceSpec,
+} from '../lib/puzzles/types';
 import { cubieTransforms } from '../lib/transformStore';
 
 interface FallbackCubeCanvasProps {
@@ -54,6 +68,8 @@ interface FallbackCubeCanvasProps {
   pyraminxControllerRef?: RefObject<PyraminxAnimationController | null>;
   gearPiecesRef?: RefObject<GearPieceState[]>;
   gearControllerRef?: RefObject<GearAnimationController | null>;
+  twistyPiecesRef?: RefObject<TwistyPieceState[]>;
+  twistyControllerRef?: RefObject<TwistyAnimationController | null>;
   speedRef: RefObject<number>;
   dynamicSpeedRef: RefObject<boolean>;
   resetSignalRef: RefObject<number>;
@@ -62,6 +78,7 @@ interface FallbackCubeCanvasProps {
   onControllerFinished: () => void;
   onPyraminxControllerFinished?: () => void;
   onGearControllerFinished?: () => void;
+  onTwistyControllerFinished?: () => void;
 }
 
 const DEFAULT_CAMERA_POSITION: [number, number, number] = [4.9, 3.6, 7.9];
@@ -171,6 +188,59 @@ function getMetallicShadedColor(
   return `rgb(${r},${g},${b})`;
 }
 
+const swPolyFaceCache = new WeakMap<
+  TwistyPieceSpec,
+  {
+    bodyFaces: readonly PolygonFace[];
+    stickerFaces: ReadonlyArray<PolygonFace & { color: string }>;
+    isPillowed: boolean;
+  }
+>();
+
+function getSwPolyFaces(spec: TwistyPieceSpec): {
+  bodyFaces: readonly PolygonFace[];
+  stickerFaces: ReadonlyArray<PolygonFace & { color: string }>;
+  isPillowed: boolean;
+} {
+  let cached = swPolyFaceCache.get(spec);
+  if (cached) return cached;
+  if (spec.body.kind !== 'convex-polyhedron') {
+    throw new Error(`Expected convex-polyhedron for ${spec.id}`);
+  }
+  const { bodyFaces, stickerFaces, pillow } = spec.body;
+  if (!pillow) {
+    cached = { bodyFaces, stickerFaces, isPillowed: false };
+    swPolyFaceCache.set(spec, cached);
+    return cached;
+  }
+
+  const subBody = bodyFaces.flatMap((face) =>
+    subdivideFaceWithPillow(
+      face,
+      pillow.homePos,
+      2,
+      pillow.strength,
+      pillow.maxRadius,
+      pillow.clampRadius,
+      0
+    )
+  );
+  const subStickers = stickerFaces.flatMap((sf) =>
+    subdivideFaceWithPillow(
+      sf,
+      pillow.homePos,
+      2,
+      pillow.strength,
+      pillow.maxRadius,
+      pillow.clampRadius,
+      0.016
+    ).map((tri) => ({ ...tri, color: sf.color }))
+  );
+  cached = { bodyFaces: subBody, stickerFaces: subStickers, isPillowed: true };
+  swPolyFaceCache.set(spec, cached);
+  return cached;
+}
+
 export function FallbackCubeCanvas({
   cubiesRef,
   controllerRef,
@@ -178,6 +248,8 @@ export function FallbackCubeCanvas({
   pyraminxControllerRef,
   gearPiecesRef,
   gearControllerRef,
+  twistyPiecesRef,
+  twistyControllerRef,
   speedRef,
   dynamicSpeedRef,
   resetSignalRef,
@@ -186,12 +258,14 @@ export function FallbackCubeCanvas({
   onControllerFinished,
   onPyraminxControllerFinished,
   onGearControllerFinished,
+  onTwistyControllerFinished,
 }: FallbackCubeCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const onFinishedRef = useRef(onControllerFinished);
   const onPyraminxFinishedRef = useRef(onPyraminxControllerFinished);
   const onGearFinishedRef = useRef(onGearControllerFinished);
+  const onTwistyFinishedRef = useRef(onTwistyControllerFinished);
   const cubeModeRef = useRef<CubeMode>(cubeMode);
   const mirrorColorRef = useRef<MirrorColorId>(mirrorColor);
 
@@ -206,6 +280,10 @@ export function FallbackCubeCanvas({
   useEffect(() => {
     onGearFinishedRef.current = onGearControllerFinished;
   }, [onGearControllerFinished]);
+
+  useEffect(() => {
+    onTwistyFinishedRef.current = onTwistyControllerFinished;
+  }, [onTwistyControllerFinished]);
 
   useEffect(() => {
     cubeModeRef.current = cubeMode;
@@ -1184,6 +1262,220 @@ export function FallbackCubeCanvas({
         return;
       }
 
+      if (isGenericPuzzleMode(cubeModeRef.current) && twistyPiecesRef) {
+        const def = getTwistyPuzzleDefinition(cubeModeRef.current);
+        const sortedTwisty = twistyPiecesRef.current
+          .map((piece) => {
+            const spec = def.pieceMap.get(piece.id);
+            if (!spec) return null;
+            const pose = twistyPoses.get(piece.id);
+            if (pose) {
+              cubiePos.set(pose.position[0], pose.position[1], pose.position[2]);
+              cubieQuat.set(
+                pose.quaternion[0],
+                pose.quaternion[1],
+                pose.quaternion[2],
+                pose.quaternion[3]
+              );
+            } else {
+              cubiePos.set(piece.position[0], piece.position[1], piece.position[2]);
+              cubieQuat.set(
+                piece.quat[0],
+                piece.quat[1],
+                piece.quat[2],
+                piece.quat[3]
+              );
+            }
+            tmpCam.copy(cubiePos).applyMatrix4(camera.matrixWorldInverse);
+            return {
+              piece,
+              spec,
+              pos: [cubiePos.x, cubiePos.y, cubiePos.z] as [number, number, number],
+              quat: [cubieQuat.x, cubieQuat.y, cubieQuat.z, cubieQuat.w] as [
+                number,
+                number,
+                number,
+                number,
+              ],
+              distSq: tmpCam.lengthSq(),
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+
+        sortedTwisty.sort((a, b) =>
+          Math.abs(b.distSq - a.distSq) > 1e-6
+            ? b.distSq - a.distSq
+            : a.piece.id.localeCompare(b.piece.id)
+        );
+
+        for (const item of sortedTwisty) {
+          cubiePos.set(item.pos[0], item.pos[1], item.pos[2]);
+          cubieQuat.set(item.quat[0], item.quat[1], item.quat[2], item.quat[3]);
+
+          if (item.spec.body.kind === 'rounded-box') {
+            const hx = item.spec.body.size[0] / 2;
+            const hy = item.spec.body.size[1] / 2;
+            const hz = item.spec.body.size[2] / 2;
+
+            for (const face of BOX_FACES) {
+              const fn = face.normal;
+              const nExt = Math.abs(fn[0]) * hx + Math.abs(fn[1]) * hy + Math.abs(fn[2]) * hz;
+              const uExt = Math.abs(face.u[0]) * hx + Math.abs(face.u[1]) * hy + Math.abs(face.u[2]) * hz;
+              const vExt = Math.abs(face.v[0]) * hx + Math.abs(face.v[1]) * hy + Math.abs(face.v[2]) * hz;
+
+              tmpNormal.set(fn[0], fn[1], fn[2]).applyQuaternion(cubieQuat);
+              tmpWorld.copy(tmpNormal).multiplyScalar(nExt).add(cubiePos);
+              tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+              tmpNegCenter.copy(tmpCenterCam).negate();
+              tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+              if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+              tmpUVec.set(face.u[0], face.u[1], face.u[2]).applyQuaternion(cubieQuat).multiplyScalar(uExt);
+              tmpVVec.set(face.v[0], face.v[1], face.v[2]).applyQuaternion(cubieQuat).multiplyScalar(vExt);
+
+              const c0 = projectPoint(tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec), focal, cx, cy);
+              const c1 = projectPoint(tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec), focal, cx, cy);
+              const c2 = projectPoint(tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec), focal, cx, cy);
+              const c3 = projectPoint(tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec), focal, cx, cy);
+              if (!c0 || !c1 || !c2 || !c3) continue;
+
+              const shade =
+                0.55 +
+                0.35 * Math.max(0, tmpNormal.dot(lightA)) +
+                0.18 * Math.max(0, tmpNormal.dot(lightB)) +
+                0.12 * Math.max(0, tmpNormal.dot(lightC));
+              drawQuad(
+                [c0, c1, c2, c3],
+                getShadedHex(bodyPalette.rubikPlastic, shade),
+                bodyPalette.rubikEdgeStroke
+              );
+            }
+
+            for (const sticker of item.spec.body.stickers) {
+              tmpNormal.set(sticker.normal[0], sticker.normal[1], sticker.normal[2]).applyQuaternion(cubieQuat);
+              tmpWorld.copy(tmpNormal).multiplyScalar(sticker.offset + 0.008).add(cubiePos);
+              tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+              tmpNegCenter.copy(tmpCenterCam).negate();
+              tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+              if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+              tmpUVec.set(sticker.u[0], sticker.u[1], sticker.u[2]).applyQuaternion(cubieQuat).multiplyScalar(sticker.width / 2);
+              tmpVVec.set(sticker.v[0], sticker.v[1], sticker.v[2]).applyQuaternion(cubieQuat).multiplyScalar(sticker.height / 2);
+
+              const s0 = projectPoint(tmpCorner.copy(tmpWorld).sub(tmpUVec).sub(tmpVVec), focal, cx, cy);
+              const s1 = projectPoint(tmpCorner.copy(tmpWorld).add(tmpUVec).sub(tmpVVec), focal, cx, cy);
+              const s2 = projectPoint(tmpCorner.copy(tmpWorld).add(tmpUVec).add(tmpVVec), focal, cx, cy);
+              const s3 = projectPoint(tmpCorner.copy(tmpWorld).sub(tmpUVec).add(tmpVVec), focal, cx, cy);
+              if (!s0 || !s1 || !s2 || !s3) continue;
+
+              const shade =
+                0.78 +
+                0.22 * Math.max(0, tmpNormal.dot(lightA)) +
+                0.1 * Math.max(0, tmpNormal.dot(lightB)) +
+                0.06 * Math.max(0, tmpNormal.dot(lightC));
+              drawQuad([s0, s1, s2, s3], getShadedHex(sticker.color, shade), 'rgba(0,0,0,0.45)');
+            }
+          } else {
+            const polyAssets = getSwPolyFaces(item.spec);
+
+            for (const face of polyAssets.bodyFaces) {
+              const verts = face.vertices;
+              if (verts.length < 3) continue;
+              tmpNormal.set(face.normal[0], face.normal[1], face.normal[2]).applyQuaternion(cubieQuat);
+
+              let mx = 0;
+              let my = 0;
+              let mz = 0;
+              for (const v of verts) {
+                mx += v[0];
+                my += v[1];
+                mz += v[2];
+              }
+              tmpWorld
+                .set(mx / verts.length, my / verts.length, mz / verts.length)
+                .applyQuaternion(cubieQuat)
+                .add(cubiePos);
+              tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+              tmpNegCenter.copy(tmpCenterCam).negate();
+              tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+              if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+              const pts: Array<{ x: number; y: number }> = [];
+              for (const v of verts) {
+                const pt = projectPoint(
+                  tmpCorner.set(v[0], v[1], v[2]).applyQuaternion(cubieQuat).add(cubiePos),
+                  focal,
+                  cx,
+                  cy
+                );
+                if (pt) pts.push(pt);
+              }
+              if (pts.length < 3) continue;
+
+              const shade =
+                0.55 +
+                0.35 * Math.max(0, tmpNormal.dot(lightA)) +
+                0.18 * Math.max(0, tmpNormal.dot(lightB)) +
+                0.12 * Math.max(0, tmpNormal.dot(lightC));
+              drawPoly(
+                pts,
+                getShadedHex(bodyPalette.rubikPlastic, shade),
+                polyAssets.isPillowed ? undefined : bodyPalette.rubikEdgeStroke
+              );
+            }
+
+            for (const sf of polyAssets.stickerFaces) {
+              const verts = sf.vertices;
+              if (verts.length < 3) continue;
+              tmpNormal.set(sf.normal[0], sf.normal[1], sf.normal[2]).applyQuaternion(cubieQuat);
+
+              let mx = 0;
+              let my = 0;
+              let mz = 0;
+              for (const v of verts) {
+                mx += v[0];
+                my += v[1];
+                mz += v[2];
+              }
+              tmpWorld
+                .set(mx / verts.length, my / verts.length, mz / verts.length)
+                .applyQuaternion(cubieQuat)
+                .add(cubiePos);
+              tmpCenterCam.copy(tmpWorld).applyMatrix4(camera.matrixWorldInverse);
+              tmpNegCenter.copy(tmpCenterCam).negate();
+              tmpNormalCam.copy(tmpNormal).transformDirection(camera.matrixWorldInverse);
+              if (tmpNormalCam.dot(tmpNegCenter) <= 0) continue;
+
+              const pts: Array<{ x: number; y: number }> = [];
+              for (const v of verts) {
+                const pt = projectPoint(
+                  tmpCorner.set(v[0], v[1], v[2]).applyQuaternion(cubieQuat).add(cubiePos),
+                  focal,
+                  cx,
+                  cy
+                );
+                if (pt) pts.push(pt);
+              }
+              if (pts.length < 3) continue;
+
+              const shade =
+                0.78 +
+                0.22 * Math.max(0, tmpNormal.dot(lightA)) +
+                0.1 * Math.max(0, tmpNormal.dot(lightB)) +
+                0.06 * Math.max(0, tmpNormal.dot(lightC));
+              drawPoly(
+                pts,
+                getShadedHex(sf.color, shade),
+                polyAssets.isPillowed ? getShadedHex(sf.color, shade) : 'rgba(0,0,0,0.45)'
+              );
+            }
+          }
+        }
+
+        drawRingSet('front', cubeDepthZ, focal, cx, cy);
+        return;
+      }
+
       const isMirrorMode = cubeModeRef.current === 'mirror-gold';
 
       // Sort cubies back-to-front by distance from camera
@@ -1670,6 +1962,20 @@ export function FallbackCubeCanvas({
         }
       }
 
+      const twistyController = twistyControllerRef?.current;
+      if (twistyController && !twistyController.isDone) {
+        const twistyFinished = dynamicSpeedRef.current
+          ? twistyController.update(dt, { speed: speedRef.current })
+          : twistyController.update(dt);
+        if (twistyFinished) {
+          onTwistyFinishedRef.current?.();
+        } else {
+          for (const [id, pose] of twistyController.getPoses()) {
+            twistyPoses.set(id, pose);
+          }
+        }
+      }
+
       renderScene();
     };
 
@@ -1696,6 +2002,8 @@ export function FallbackCubeCanvas({
     pyraminxPiecesRef,
     resetSignalRef,
     speedRef,
+    twistyControllerRef,
+    twistyPiecesRef,
   ]);
 
   return (

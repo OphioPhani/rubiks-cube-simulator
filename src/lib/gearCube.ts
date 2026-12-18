@@ -318,13 +318,6 @@ export function simplifyGearMoves(moves: readonly GearMove[]): GearMove[] {
   return out;
 }
 
-export function solveGearFromScramble(
-  scrambleMoves: readonly GearMove[]
-): GearMove[] {
-  const reversed = [...scrambleMoves].reverse().map(invertGearMove);
-  return simplifyGearMoves(reversed);
-}
-
 export function verifyGearSolution(
   initialPieces: readonly GearPieceState[],
   moves: readonly GearMove[]

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <radialGradient id="sk-glow" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#33ff77" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#010603" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="sk-sheen" x1="20%" y1="15%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22" />
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.03" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.14" />
+    </linearGradient>
+  </defs>
+  <circle cx="60" cy="61" r="46" fill="url(#sk-glow)" />
+  <polygon points="60.00,19.00 96.37,40.00 96.37,82.00 60.00,103.00 23.63,82.00 23.63,40.00" fill="#141618" stroke="#2a352e" stroke-width="1.6" stroke-linejoin="round" />
+  <line x1="60.00" y1="61.00" x2="23.63" y2="40.00" stroke="#0b0d0e" stroke-width="1.1" />
+  <line x1="60.00" y1="61.00" x2="96.37" y2="40.00" stroke="#0b0d0e" stroke-width="1.1" />
+  <line x1="60.00" y1="61.00" x2="60.00" y2="103.00" stroke="#0b0d0e" stroke-width="1.1" />
+  <g stroke="#0e1011" stroke-width="0.9" stroke-linejoin="round">
+    <polygon points="75.09,31.29 75.09,48.72 44.91,48.72 44.91,31.29" fill="#ffffff" />
+    <polygon points="60.00,20.19 75.09,28.91 44.91,28.91" fill="#ffffff" />
+    <polygon points="94.31,40.00 79.22,48.72 79.22,31.29" fill="#ffffff" />
+    <polygon points="60.00,59.81 44.91,51.09 75.09,51.09" fill="#ffffff" />
+    <polygon points="25.69,40.00 40.78,31.29 40.78,48.72" fill="#ffffff" />
+    <polygon points="41.81,54.07 56.91,80.22 41.81,88.93 26.72,62.78" fill="#00b050" />
+    <polygon points="24.66,41.78 39.75,50.50 24.66,59.22" fill="#00b050" />
+    <polygon points="58.97,61.59 58.97,79.03 43.87,52.88" fill="#00b050" />
+    <polygon points="58.97,101.22 43.87,92.50 58.97,83.78" fill="#00b050" />
+    <polygon points="24.66,81.41 24.66,63.98 39.75,90.12" fill="#00b050" />
+    <polygon points="78.19,54.07 93.28,62.78 78.19,88.93 63.09,80.22" fill="#e3242b" />
+    <polygon points="61.03,61.59 76.13,52.88 61.03,79.03" fill="#e3242b" />
+    <polygon points="95.34,41.78 95.34,59.22 80.25,50.50" fill="#e3242b" />
+    <polygon points="95.34,81.41 80.25,90.12 95.34,63.98" fill="#e3242b" />
+    <polygon points="61.03,101.22 61.03,83.78 76.13,92.50" fill="#e3242b" />
+  </g>
+  <polygon points="60.00,19.00 96.37,40.00 96.37,82.00 60.00,103.00 23.63,82.00 23.63,40.00" fill="url(#sk-sheen)" pointer-events="none" />
+</svg>

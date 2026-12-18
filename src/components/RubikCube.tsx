@@ -54,6 +54,24 @@ import {
   type CubeMode,
   type MirrorColorId,
 } from '../lib/mirrorCube';
+import {
+  applyAllTwistyVisuals,
+  createSolvedTwistyState,
+  createTwistyRotationController,
+  getTwistyMoveDurationForSpeed,
+  syncTwistyTransforms,
+  twistyPoses,
+  type TwistyAnimationController,
+} from '../lib/puzzles/genericEngine';
+import {
+  getTwistyPuzzleDefinition,
+  isGenericPuzzleMode,
+} from '../lib/puzzles/registry';
+import type {
+  GenericPuzzleMode,
+  TwistyMove,
+  TwistyPieceState,
+} from '../lib/puzzles/types';
 import { MoveQueue } from '../lib/moveQueue';
 import {
   updateCubeOrientation,
@@ -80,6 +98,7 @@ import { AxisRings3D } from './AxisRings3D';
 import { Cubie as CubieComponent } from './Cubie';
 import { FallbackCubeCanvas } from './FallbackCubeCanvas';
 import { GearCubePieces } from './GearCubePieces';
+import { GenericPuzzlePieces } from './GenericPuzzlePieces';
 import { MasterPyraminxPieces } from './MasterPyraminxPieces';
 
 export interface AnimateMoveOptions {
@@ -135,6 +154,16 @@ export interface RubikCubeHandle {
     moves: readonly GearMove[],
     options?: AnimateMovesOptions
   ) => Promise<boolean>;
+  animateTwistyMove: (
+    mode: GenericPuzzleMode,
+    move: TwistyMove,
+    options?: AnimateMoveOptions
+  ) => Promise<TwistyPieceState[] | null>;
+  animateTwistyMoves: (
+    mode: GenericPuzzleMode,
+    moves: readonly TwistyMove[],
+    options?: AnimateMovesOptions
+  ) => Promise<boolean>;
   setSpeed: (speed: number) => void;
   resetCamera: () => void;
   cancel: () => void;
@@ -145,6 +174,8 @@ export interface RubikCubeHandle {
   getPyraminxPieces: () => PyraminxPieceState[];
   setGearPieces: (next: GearPieceState[]) => void;
   getGearPieces: () => GearPieceState[];
+  setTwistyPieces: (mode: GenericPuzzleMode, next: TwistyPieceState[]) => void;
+  getTwistyPieces: () => TwistyPieceState[];
 }
 
 interface RubikCubeProps {
@@ -155,6 +186,7 @@ interface RubikCubeProps {
   onMoveComplete?: (result: CubieState[]) => void;
   onPyraminxMoveComplete?: (result: PyraminxPieceState[]) => void;
   onGearMoveComplete?: (result: GearPieceState[]) => void;
+  onTwistyMoveComplete?: (result: TwistyPieceState[]) => void;
 }
 
 interface CameraResetState {
@@ -186,6 +218,7 @@ interface CubeSceneProps {
   controllerRef: RefObject<AnimationController | null>;
   pyraminxControllerRef: RefObject<PyraminxAnimationController | null>;
   gearControllerRef: RefObject<GearAnimationController | null>;
+  twistyControllerRef: RefObject<TwistyAnimationController | null>;
   controlsRef: RefObject<ComponentRef<typeof OrbitControls> | null>;
   cameraResetRef: RefObject<CameraResetState>;
   speedRef: RefObject<number>;
@@ -194,6 +227,7 @@ interface CubeSceneProps {
   onControllerFinished: () => void;
   onPyraminxControllerFinished: () => void;
   onGearControllerFinished: () => void;
+  onTwistyControllerFinished: () => void;
 }
 
 class WebGLErrorBoundary extends Component<
@@ -244,6 +278,7 @@ const CubeScene = memo(function CubeScene({
   controllerRef,
   pyraminxControllerRef,
   gearControllerRef,
+  twistyControllerRef,
   controlsRef,
   cameraResetRef,
   speedRef,
@@ -252,6 +287,7 @@ const CubeScene = memo(function CubeScene({
   onControllerFinished,
   onPyraminxControllerFinished,
   onGearControllerFinished,
+  onTwistyControllerFinished,
 }: CubeSceneProps) {
   const gl = useThree((state) => state.gl);
 
@@ -390,6 +426,22 @@ const CubeScene = memo(function CubeScene({
         applyAllGearVisuals();
       }
     }
+
+    const twistyController = twistyControllerRef.current;
+    if (twistyController && !twistyController.isDone) {
+      const twistyFinished = dynamicSpeedRef.current
+        ? twistyController.update(dt, { speed: speedRef.current })
+        : twistyController.update(dt);
+
+      if (twistyFinished) {
+        onTwistyControllerFinished();
+      } else {
+        for (const [id, pose] of twistyController.getPoses()) {
+          twistyPoses.set(id, pose);
+        }
+        applyAllTwistyVisuals();
+      }
+    }
   });
 
   return (
@@ -422,6 +474,8 @@ const CubeScene = memo(function CubeScene({
           <MasterPyraminxPieces />
         ) : cubeMode === 'gear-cube' ? (
           <GearCubePieces />
+        ) : isGenericPuzzleMode(cubeMode) ? (
+          <GenericPuzzlePieces mode={cubeMode} />
         ) : (
           cubies.map((cubie) => (
             <CubieComponent
@@ -447,6 +501,7 @@ export const RubikCube = memo(
       onMoveComplete,
       onPyraminxMoveComplete,
       onGearMoveComplete,
+      onTwistyMoveComplete,
     },
     ref
   ) {
@@ -463,6 +518,10 @@ export const RubikCube = memo(
       createSolvedPyraminxState()
     );
     const gearPiecesRef = useRef<GearPieceState[]>(createSolvedGearState());
+    const twistyModeRef = useRef<GenericPuzzleMode>('pocket-2x2');
+    const twistyPiecesRef = useRef<TwistyPieceState[]>(
+      createSolvedTwistyState(getTwistyPuzzleDefinition('pocket-2x2'))
+    );
     const speedRef = useRef<number>(speed);
     const activeDynamicSpeedRef = useRef<boolean>(false);
 
@@ -472,6 +531,7 @@ export const RubikCube = memo(
       null
     );
     const gearControllerRef = useRef<GearAnimationController | null>(null);
+    const twistyControllerRef = useRef<TwistyAnimationController | null>(null);
     const cameraRef = useRef<Camera | null>(null);
     const controlsRef = useRef<ComponentRef<typeof OrbitControls> | null>(null);
     const cameraResetRef = useRef<CameraResetState>(createCameraResetState());
@@ -485,6 +545,9 @@ export const RubikCube = memo(
     >(null);
     const resolveGearMoveRef = useRef<
       ((result: GearPieceState[] | null) => void) | null
+    >(null);
+    const resolveTwistyMoveRef = useRef<
+      ((result: TwistyPieceState[] | null) => void) | null
     >(null);
     const pendingAbortsRef = useRef<Set<() => void>>(new Set());
     const delayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -518,6 +581,11 @@ export const RubikCube = memo(
         resolveGearMoveRef.current = null;
         res(null);
       }
+      if (resolveTwistyMoveRef.current) {
+        const res = resolveTwistyMoveRef.current;
+        resolveTwistyMoveRef.current = null;
+        res(null);
+      }
       for (const abort of pendingAbortsRef.current) {
         abort();
       }
@@ -530,17 +598,20 @@ export const RubikCube = memo(
       controllerRef.current = null;
       pyraminxControllerRef.current = null;
       gearControllerRef.current = null;
+      twistyControllerRef.current = null;
       activeDynamicSpeedRef.current = false;
       clearPendingAborts();
       syncTransforms(cubiesRef.current);
       syncPyraminxTransforms(pyraminxPiecesRef.current);
       syncGearTransforms(gearPiecesRef.current);
+      syncTwistyTransforms(twistyPiecesRef.current);
     }, [clearPendingAborts]);
 
     useEffect(() => {
       syncTransforms(cubiesRef.current);
       syncPyraminxTransforms(pyraminxPiecesRef.current);
       syncGearTransforms(gearPiecesRef.current);
+      syncTwistyTransforms(twistyPiecesRef.current);
       const resetState = cameraResetRef.current;
       return () => {
         resetState.active = false;
@@ -602,6 +673,108 @@ export const RubikCube = memo(
     );
 
     const getGearPieces = useCallback(() => gearPiecesRef.current, []);
+
+    const setTwistyPieces = useCallback(
+      (mode: GenericPuzzleMode, next: TwistyPieceState[]) => {
+        cancel();
+        twistyModeRef.current = mode;
+        twistyPiecesRef.current = next;
+        syncTwistyTransforms(next);
+      },
+      [cancel]
+    );
+
+    const getTwistyPieces = useCallback(() => twistyPiecesRef.current, []);
+
+    const commitTwistyMove = useCallback(() => {
+      const controller = twistyControllerRef.current;
+      if (!controller) return;
+      const result = controller.getResult();
+      twistyPiecesRef.current = result;
+      syncTwistyTransforms(result);
+      twistyControllerRef.current = null;
+      activeDynamicSpeedRef.current = false;
+      onTwistyMoveComplete?.(result);
+
+      const resolve = resolveTwistyMoveRef.current;
+      resolveTwistyMoveRef.current = null;
+      resolve?.(result);
+    }, [onTwistyMoveComplete]);
+
+    const executeSingleTwistyMove = useCallback(
+      (
+        mode: GenericPuzzleMode,
+        move: TwistyMove,
+        moveDuration: number,
+        dynamicSpeed: boolean,
+        token: number
+      ): Promise<TwistyPieceState[] | null> => {
+        return new Promise((resolve) => {
+          if (runTokenRef.current !== token) {
+            resolve(null);
+            return;
+          }
+          twistyModeRef.current = mode;
+          activeDynamicSpeedRef.current = dynamicSpeed;
+          const def = getTwistyPuzzleDefinition(mode);
+          const controller = createTwistyRotationController(
+            def,
+            twistyPiecesRef.current,
+            move,
+            { duration: moveDuration }
+          );
+          twistyControllerRef.current = controller;
+          resolveTwistyMoveRef.current = resolve;
+        });
+      },
+      []
+    );
+
+    const animateTwistyMove = useCallback(
+      (
+        mode: GenericPuzzleMode,
+        move: TwistyMove,
+        options?: AnimateMoveOptions
+      ): Promise<TwistyPieceState[] | null> => {
+        const token = runTokenRef.current;
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const fallbackDuration = dynamicSpeed
+          ? getTwistyMoveDurationForSpeed(move, speedRef.current)
+          : ANIMATION_CONFIG.solveMoveDuration * (move.durationMultiplier ?? 1);
+        const moveDuration = options?.duration ?? fallbackDuration;
+
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (value: TwistyPieceState[] | null) => {
+            if (settled) return;
+            settled = true;
+            pendingAbortsRef.current.delete(abort);
+            resolve(value);
+          };
+          const abort = () => finish(null);
+          pendingAbortsRef.current.add(abort);
+
+          moveQueueRef.current.enqueue(async () => {
+            if (runTokenRef.current !== token) {
+              finish(null);
+              return;
+            }
+            const result = await executeSingleTwistyMove(
+              mode,
+              move,
+              Number.isFinite(moveDuration)
+                ? moveDuration
+                : ANIMATION_CONFIG.solveMoveDuration *
+                    (move.durationMultiplier ?? 1),
+              dynamicSpeed,
+              token
+            );
+            finish(result);
+          });
+        });
+      },
+      [executeSingleTwistyMove]
+    );
 
     const commitGearMove = useCallback(() => {
       const controller = gearControllerRef.current;
@@ -971,6 +1144,45 @@ export const RubikCube = memo(
       [animateGearMove, waitInterMoveDelay]
     );
 
+    const animateTwistyMoves = useCallback(
+      async (
+        mode: GenericPuzzleMode,
+        moves: readonly TwistyMove[],
+        options?: AnimateMovesOptions
+      ): Promise<boolean> => {
+        const token = runTokenRef.current;
+        const dynamicSpeed = options?.dynamicSpeed ?? false;
+        const baseDuration = options?.duration ?? ANIMATION_CONFIG.solveMoveDuration;
+        const interMoveDelayMs = options?.interMoveDelayMs ?? 0;
+
+        for (let i = 0; i < moves.length; i++) {
+          if (runTokenRef.current !== token) {
+            return false;
+          }
+          const move = moves[i];
+          const dur = dynamicSpeed
+            ? undefined
+            : baseDuration * (move.durationMultiplier ?? 1);
+          const result = await animateTwistyMove(mode, move, {
+            duration: dur,
+            dynamicSpeed,
+          });
+          if (result === null || runTokenRef.current !== token) {
+            return false;
+          }
+          if (i < moves.length - 1 && interMoveDelayMs > 0) {
+            const ok = await waitInterMoveDelay(interMoveDelayMs, token);
+            if (!ok) {
+              return false;
+            }
+          }
+        }
+
+        return runTokenRef.current === token;
+      },
+      [animateTwistyMove, waitInterMoveDelay]
+    );
+
     const reset = useCallback(() => {
       const solved = createSolvedCubeState();
       setCubies(solved);
@@ -985,6 +1197,8 @@ export const RubikCube = memo(
         animatePyraminxMoves,
         animateGearMove,
         animateGearMoves,
+        animateTwistyMove,
+        animateTwistyMoves,
         setSpeed,
         resetCamera,
         cancel,
@@ -995,6 +1209,8 @@ export const RubikCube = memo(
         getPyraminxPieces,
         setGearPieces,
         getGearPieces,
+        setTwistyPieces,
+        getTwistyPieces,
       }),
       [
         animateMove,
@@ -1003,6 +1219,8 @@ export const RubikCube = memo(
         animatePyraminxMoves,
         animateGearMove,
         animateGearMoves,
+        animateTwistyMove,
+        animateTwistyMoves,
         setSpeed,
         resetCamera,
         cancel,
@@ -1013,6 +1231,8 @@ export const RubikCube = memo(
         getPyraminxPieces,
         setGearPieces,
         getGearPieces,
+        setTwistyPieces,
+        getTwistyPieces,
       ]
     );
 
@@ -1049,6 +1269,7 @@ export const RubikCube = memo(
         syncTransforms(cubiesRef.current);
         syncPyraminxTransforms(pyraminxPiecesRef.current);
         syncGearTransforms(gearPiecesRef.current);
+        syncTwistyTransforms(twistyPiecesRef.current);
 
         cleanupContextListenersRef.current?.();
         const domElement = gl.domElement;
@@ -1061,6 +1282,7 @@ export const RubikCube = memo(
           syncTransforms(cubiesRef.current);
           syncPyraminxTransforms(pyraminxPiecesRef.current);
           syncGearTransforms(gearPiecesRef.current);
+          syncTwistyTransforms(twistyPiecesRef.current);
           setRestoreVersion((v) => v + 1);
           invalidate();
         };
@@ -1086,6 +1308,8 @@ export const RubikCube = memo(
           pyraminxControllerRef={pyraminxControllerRef}
           gearPiecesRef={gearPiecesRef}
           gearControllerRef={gearControllerRef}
+          twistyPiecesRef={twistyPiecesRef}
+          twistyControllerRef={twistyControllerRef}
           speedRef={speedRef}
           dynamicSpeedRef={activeDynamicSpeedRef}
           resetSignalRef={fallbackResetSignalRef}
@@ -1094,6 +1318,7 @@ export const RubikCube = memo(
           onControllerFinished={commitMove}
           onPyraminxControllerFinished={commitPyraminxMove}
           onGearControllerFinished={commitGearMove}
+          onTwistyControllerFinished={commitTwistyMove}
         />
       );
     }
@@ -1116,6 +1341,7 @@ export const RubikCube = memo(
               controllerRef={controllerRef}
               pyraminxControllerRef={pyraminxControllerRef}
               gearControllerRef={gearControllerRef}
+              twistyControllerRef={twistyControllerRef}
               controlsRef={controlsRef}
               cameraResetRef={cameraResetRef}
               speedRef={speedRef}
@@ -1124,6 +1350,7 @@ export const RubikCube = memo(
               onControllerFinished={commitMove}
               onPyraminxControllerFinished={commitPyraminxMove}
               onGearControllerFinished={commitGearMove}
+              onTwistyControllerFinished={commitTwistyMove}
             />
           </Canvas>
         </WebGLErrorBoundary>

@@ -19,11 +19,11 @@ import {
   PYRAMINX_LAYERS,
   PYRAMINX_VERTICES,
   pyraminxMoveToNotation,
-  solvePyraminxFromScramble,
   verifyPyraminxSolution,
   type PyraminxDir,
   type PyraminxMove,
 } from './src/lib/masterPyraminx';
+import { solveMasterPyraminxState } from './src/lib/solvers';
 
 let passed = 0;
 let failed = 0;
@@ -248,7 +248,9 @@ function runTests(): void {
       const scrambled = applyPyraminxMoves(solved, scramble.moves);
       assert(!isPyraminxSolved(scrambled), 'Scrambled puzzle must not be solved');
 
-      const solution = solvePyraminxFromScramble(scramble.moves);
+      const result = solveMasterPyraminxState(scrambled);
+      assert(result.verified, 'State solver must verify solution');
+      const solution = result.moves;
       assert(solution.length > 0, 'Solution must be non-empty');
       assert(
         verifyPyraminxSolution(scrambled, solution),

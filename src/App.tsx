@@ -3,6 +3,7 @@ import { Controls } from './components/Controls';
 import { Header } from './components/Header';
 import { RubikCube, type RubikCubeHandle } from './components/RubikCube';
 import { CodecFooter } from './components/codec/CodecFooter';
+import { getFooterSolverLabel } from './lib/solverLabels';
 import { CubeSelector } from './components/codec/CubeSelector';
 import { MoveHistoryBar } from './components/codec/MoveHistoryBar';
 import { CRTNoiseOverlay, ScanlineOverlay } from './components/codec/Overlays';
@@ -17,7 +18,6 @@ import {
   gearMoveToNotation,
   getGearMoveDurationForSpeed,
   isGearSolved,
-  solveGearFromScramble,
   verifyGearSolution,
   type GearMove,
   type GearPieceState,
@@ -30,7 +30,6 @@ import {
   getPyraminxMoveDurationForSpeed,
   isPyraminxSolved,
   pyraminxMoveToNotation,
-  solvePyraminxFromScramble,
   verifyPyraminxSolution,
   type PyraminxMove,
   type PyraminxPieceState,
@@ -41,6 +40,25 @@ import {
   type CubeMode,
   type MirrorColorId,
 } from './lib/mirrorCube';
+import {
+  applyTwistyMoves,
+  buildTwistyNavigationSteps,
+  cloneTwistyPieces,
+  createSolvedTwistyState,
+  generateTwistyScramble,
+  getTwistyMoveDurationForSpeed,
+  isTwistySolved,
+  verifyTwistySolution,
+} from './lib/puzzles/genericEngine';
+import {
+  getTwistyPuzzleDefinition,
+  isGenericPuzzleMode,
+} from './lib/puzzles/registry';
+import type {
+  GenericPuzzleMode,
+  TwistyMove,
+  TwistyPieceState,
+} from './lib/puzzles/types';
 import {
   canShuffleForStatus,
   canSolveForStatus,
@@ -57,7 +75,17 @@ import {
 import { generateScramble } from './lib/scrambleGenerator';
 import { SolutionPlayer } from './lib/solutionPlayer';
 import { solveCube, type SolveResponse } from './lib/solver/cubeSolver';
+import type {
+  WorkerSolveRequest,
+  WorkerSolveResponse,
+} from './lib/solver/solverWorker';
 import { verifySolution } from './lib/solver/solutionVerifier';
+import {
+  solveGearCubeState,
+  solveMasterPyraminxState,
+  solveTwistyPuzzleState,
+  type StateSolveResult,
+} from './lib/solvers';
 import {
   DEFAULT_SPEED,
   getSpeedTiming,
@@ -145,6 +173,12 @@ export default function App() {
     useState<PyraminxMove | null>(null);
   const [gearSolutionMoves, setGearSolutionMoves] = useState<GearMove[]>([]);
   const [gearCurrentMove, setGearCurrentMove] = useState<GearMove | null>(null);
+  const [twistySolutionMoves, setTwistySolutionMoves] = useState<TwistyMove[]>(
+    []
+  );
+  const [twistyCurrentMove, setTwistyCurrentMove] = useState<TwistyMove | null>(
+    null
+  );
   const [navigatingSegmentIndex, setNavigatingSegmentIndex] = useState<
     number | null
   >(null);
@@ -152,11 +186,14 @@ export default function App() {
 
   const rubikRef = useRef<RubikCubeHandle>(null);
   const workerRef = useRef<Worker | null>(null);
+  const workerRequestIdRef = useRef(0);
+  const pendingWorkerRequestsRef = useRef<
+    Map<number, { resolve: (value: unknown) => void; fallback: () => unknown }>
+  >(new Map());
   const solutionPlayerRef = useRef<SolutionPlayer>(new SolutionPlayer());
   const solutionInitialCubiesRef = useRef<CubieState[] | null>(null);
   const completedMovesRef = useRef(0);
 
-  const pyraminxScrambleMovesRef = useRef<PyraminxMove[]>([]);
   const pyraminxInitialPiecesRef = useRef<PyraminxPieceState[] | null>(null);
   const pyraminxPiecesRef = useRef<PyraminxPieceState[]>(
     createSolvedPyraminxState()
@@ -164,11 +201,15 @@ export default function App() {
   const pyraminxCompletedMovesRef = useRef(0);
   const pyraminxPlayingRef = useRef(false);
 
-  const gearScrambleMovesRef = useRef<GearMove[]>([]);
   const gearInitialPiecesRef = useRef<GearPieceState[] | null>(null);
   const gearPiecesRef = useRef<GearPieceState[]>(createSolvedGearState());
   const gearCompletedMovesRef = useRef(0);
   const gearPlayingRef = useRef(false);
+
+  const twistyInitialPiecesRef = useRef<TwistyPieceState[] | null>(null);
+  const twistyPiecesRef = useRef<TwistyPieceState[]>([]);
+  const twistyCompletedMovesRef = useRef(0);
+  const twistyPlayingRef = useRef(false);
 
   const sequenceResumeResolverRef = useRef<(() => void) | null>(null);
 
@@ -240,11 +281,36 @@ export default function App() {
     const player = solutionPlayerRef.current;
     const rubik = rubikRef.current;
 
+    let worker: Worker | null = null;
+    const pendingMap = pendingWorkerRequestsRef.current;
+
+    const handleWorkerMessage = (event: MessageEvent<WorkerSolveResponse>) => {
+      const data = event.data;
+      if (data && typeof data === 'object' && 'requestId' in data) {
+        const entry = pendingMap.get(data.requestId);
+        if (entry) {
+          pendingMap.delete(data.requestId);
+          entry.resolve(data.result);
+        }
+      }
+    };
+
+    const handleWorkerError = () => {
+      const entries = Array.from(pendingMap.entries());
+      pendingMap.clear();
+      for (const [, entry] of entries) {
+        entry.resolve(entry.fallback());
+      }
+    };
+
     try {
-      workerRef.current = new Worker(
+      worker = new Worker(
         new URL('./lib/solver/solverWorker.ts', import.meta.url),
         { type: 'module' }
       );
+      worker.addEventListener('message', handleWorkerMessage);
+      worker.addEventListener('error', handleWorkerError);
+      workerRef.current = worker;
     } catch {
       workerRef.current = null;
     }
@@ -255,7 +321,12 @@ export default function App() {
       clearSequenceResume();
       player.cancel();
       rubik?.cancel();
-      workerRef.current?.terminate();
+      if (worker) {
+        worker.removeEventListener('message', handleWorkerMessage);
+        worker.removeEventListener('error', handleWorkerError);
+        worker.terminate();
+      }
+      pendingMap.clear();
       workerRef.current = null;
     };
   }, [clearNavDelay, clearSequenceResume]);
@@ -284,7 +355,11 @@ export default function App() {
       setSpeed(normalized);
       rubikRef.current?.setSpeed(normalized);
       solutionPlayerRef.current.setSpeed(normalized);
-      if (pyraminxPlayingRef.current || gearPlayingRef.current) {
+      if (
+        pyraminxPlayingRef.current ||
+        gearPlayingRef.current ||
+        twistyPlayingRef.current
+      ) {
         if (normalized === 0) {
           clearNavDelay();
           setStatus('Paused');
@@ -315,6 +390,7 @@ export default function App() {
       clearSequenceResume();
       pyraminxPlayingRef.current = false;
       gearPlayingRef.current = false;
+      twistyPlayingRef.current = false;
       resumeAfterNavRef.current = false;
       busyRef.current = false;
       solutionPlayerRef.current.cancel();
@@ -333,11 +409,11 @@ export default function App() {
       setPlaybackProgress(createIdlePlaybackProgress());
       setPyraminxCurrentMove(null);
       setGearCurrentMove(null);
+      setTwistyCurrentMove(null);
 
       if (nextMode === 'master-pyraminx') {
         const solvedPyraminx = createSolvedPyraminxState();
         pyraminxPiecesRef.current = solvedPyraminx;
-        pyraminxScrambleMovesRef.current = [];
         pyraminxInitialPiecesRef.current = null;
         pyraminxCompletedMovesRef.current = 0;
         setPyraminxSolutionMoves([]);
@@ -345,11 +421,18 @@ export default function App() {
       } else if (nextMode === 'gear-cube') {
         const solvedGear = createSolvedGearState();
         gearPiecesRef.current = solvedGear;
-        gearScrambleMovesRef.current = [];
         gearInitialPiecesRef.current = null;
         gearCompletedMovesRef.current = 0;
         setGearSolutionMoves([]);
         rubikRef.current?.setGearPieces(solvedGear);
+      } else if (isGenericPuzzleMode(nextMode)) {
+        const def = getTwistyPuzzleDefinition(nextMode);
+        const solvedTwisty = createSolvedTwistyState(def);
+        twistyPiecesRef.current = solvedTwisty;
+        twistyInitialPiecesRef.current = null;
+        twistyCompletedMovesRef.current = 0;
+        setTwistySolutionMoves([]);
+        rubikRef.current?.setTwistyPieces(nextMode, solvedTwisty);
       } else {
         const solvedCubies = createSolvedCubeState();
         cubiesRef.current = solvedCubies;
@@ -390,37 +473,74 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleResetCamera]);
 
-  const solveCubeAsync = useCallback(
-    (snapshot: CubieState[]): Promise<SolveResponse> => {
+  const dispatchWorkerSolve = useCallback(
+    <TResult,>(
+      buildRequest: (requestId: number) => WorkerSolveRequest,
+      fallback: () => TResult
+    ): Promise<TResult> => {
       const worker = workerRef.current;
       if (worker) {
-        return new Promise((resolve) => {
-          const handleMessage = (event: MessageEvent<SolveResponse>) => {
-            cleanup();
-            resolve(event.data);
-          };
-          const handleError = () => {
-            cleanup();
-            resolve(solveCube(snapshot));
-          };
-          const cleanup = () => {
-            worker.removeEventListener('message', handleMessage);
-            worker.removeEventListener('error', handleError);
-          };
-
-          worker.addEventListener('message', handleMessage);
-          worker.addEventListener('error', handleError);
-          worker.postMessage({ cubies: snapshot });
+        const requestId = ++workerRequestIdRef.current;
+        return new Promise<TResult>((resolve) => {
+          pendingWorkerRequestsRef.current.set(requestId, {
+            resolve: resolve as (value: unknown) => void,
+            fallback,
+          });
+          try {
+            worker.postMessage(buildRequest(requestId));
+          } catch {
+            pendingWorkerRequestsRef.current.delete(requestId);
+            setTimeout(() => resolve(fallback()), 0);
+          }
         });
       }
 
-      return new Promise((resolve) => {
+      return new Promise<TResult>((resolve) => {
         setTimeout(() => {
-          resolve(solveCube(snapshot));
+          resolve(fallback());
         }, 0);
       });
     },
     []
+  );
+
+  const solveCubeAsync = useCallback(
+    (snapshot: CubieState[]): Promise<SolveResponse> =>
+      dispatchWorkerSolve(
+        (requestId) => ({ kind: 'rubik-3x3', requestId, cubies: snapshot }),
+        () => solveCube(snapshot)
+      ),
+    [dispatchWorkerSolve]
+  );
+
+  const solveMasterPyraminxAsync = useCallback(
+    (snapshot: PyraminxPieceState[]): Promise<StateSolveResult<PyraminxMove>> =>
+      dispatchWorkerSolve(
+        (requestId) => ({ kind: 'master-pyraminx', requestId, pieces: snapshot }),
+        () => solveMasterPyraminxState(snapshot)
+      ),
+    [dispatchWorkerSolve]
+  );
+
+  const solveGearCubeAsync = useCallback(
+    (snapshot: GearPieceState[]): Promise<StateSolveResult<GearMove>> =>
+      dispatchWorkerSolve(
+        (requestId) => ({ kind: 'gear-cube', requestId, pieces: snapshot }),
+        () => solveGearCubeState(snapshot)
+      ),
+    [dispatchWorkerSolve]
+  );
+
+  const solveTwistyAsync = useCallback(
+    (
+      mode: GenericPuzzleMode,
+      snapshot: TwistyPieceState[]
+    ): Promise<StateSolveResult<TwistyMove>> =>
+      dispatchWorkerSolve(
+        (requestId) => ({ kind: 'twisty', requestId, mode, pieces: snapshot }),
+        () => solveTwistyPuzzleState(mode, snapshot)
+      ),
+    [dispatchWorkerSolve]
   );
 
   const handleMoveComplete = useCallback((result: CubieState[]) => {
@@ -441,6 +561,12 @@ export default function App() {
   const handleGearMoveComplete = useCallback((result: GearPieceState[]) => {
     if (unmountedRef.current) return;
     gearPiecesRef.current = result;
+    setMoveCount((n) => n + 1);
+  }, []);
+
+  const handleTwistyMoveComplete = useCallback((result: TwistyPieceState[]) => {
+    if (unmountedRef.current) return;
+    twistyPiecesRef.current = result;
     setMoveCount((n) => n + 1);
   }, []);
 
@@ -629,6 +755,33 @@ export default function App() {
     [playCustomSequence]
   );
 
+  const playTwistyFromIndex = useCallback(
+    (
+      mode: GenericPuzzleMode,
+      initialForStart: TwistyPieceState[],
+      moves: readonly TwistyMove[],
+      startIndex: number,
+      sessionToken: number
+    ) => {
+      const def = getTwistyPuzzleDefinition(mode);
+      return playCustomSequence({
+        initialForStart: cloneTwistyPieces(initialForStart),
+        moves,
+        startIndex,
+        sessionToken,
+        playingRef: twistyPlayingRef,
+        completedRef: twistyCompletedMovesRef,
+        stateRef: twistyPiecesRef,
+        animateMove: (move) =>
+          rubikRef.current?.animateTwistyMove(mode, move, { dynamicSpeed: true }),
+        isSolvedFn: (pieces) => isTwistySolved(def, pieces),
+        setCurrentMove: setTwistyCurrentMove,
+        errorLabel: `${def.label} playback failed to reach solved state`,
+      });
+    },
+    [playCustomSequence]
+  );
+
   const playSolutionFromIndex = useCallback(
     async (
       initialForStart: CubieState[],
@@ -711,6 +864,7 @@ export default function App() {
       clearSequenceResume();
       pyraminxPlayingRef.current = false;
       gearPlayingRef.current = false;
+      twistyPlayingRef.current = false;
       setNavigatingSegmentIndex(null);
       resumeAfterNavRef.current = false;
       solutionPlayerRef.current.cancel();
@@ -720,6 +874,8 @@ export default function App() {
       pyraminxCompletedMovesRef.current = 0;
       gearInitialPiecesRef.current = null;
       gearCompletedMovesRef.current = 0;
+      twistyInitialPiecesRef.current = null;
+      twistyCompletedMovesRef.current = 0;
       setErrorMessage(null);
       setStatus('Shuffling');
       setMoveCount(0);
@@ -730,6 +886,8 @@ export default function App() {
       setPyraminxCurrentMove(null);
       setGearSolutionMoves([]);
       setGearCurrentMove(null);
+      setTwistySolutionMoves([]);
+      setTwistyCurrentMove(null);
       setSolutionNotation('');
       setSolutionMoveCount(0);
       setSolutionVerified(false);
@@ -745,7 +903,6 @@ export default function App() {
           minLength: 18,
           maxLength: 22,
         });
-        pyraminxScrambleMovesRef.current = scramble.moves;
         setScrambleNotation(scramble.notation);
 
         const completed = await rubikRef.current?.animatePyraminxMoves(
@@ -774,13 +931,39 @@ export default function App() {
           minLength: 14,
           maxLength: 18,
         });
-        gearScrambleMovesRef.current = scramble.moves;
         setScrambleNotation(scramble.notation);
 
         const completed = await rubikRef.current?.animateGearMoves(
           scramble.moves,
           {
             duration: 0.16,
+            interMoveDelayMs: ANIMATION_CONFIG.shuffleInterMoveDelayMs,
+            dynamicSpeed: false,
+          }
+        );
+
+        if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+          return;
+        }
+
+        setStatus(completed ? 'Scrambled' : 'Ready');
+        return;
+      }
+
+      if (isGenericPuzzleMode(cubeMode)) {
+        const def = getTwistyPuzzleDefinition(cubeMode);
+        const solvedTwisty = createSolvedTwistyState(def);
+        twistyPiecesRef.current = solvedTwisty;
+        rubikRef.current?.setTwistyPieces(cubeMode, solvedTwisty);
+
+        const scramble = generateTwistyScramble(def);
+        setScrambleNotation(scramble.notation);
+
+        const completed = await rubikRef.current?.animateTwistyMoves(
+          cubeMode,
+          scramble.moves,
+          {
+            duration: 0.13,
             interMoveDelayMs: ANIMATION_CONFIG.shuffleInterMoveDelayMs,
             dynamicSpeed: false,
           }
@@ -876,18 +1059,22 @@ export default function App() {
 
         setElapsedMs(0);
         setStatus('Calculating');
-        const t0 = performance.now();
-        const moves = solvePyraminxFromScramble(
-          pyraminxScrambleMovesRef.current
-        );
-        const solveMs = Math.max(1, performance.now() - t0);
-        const verified = verifyPyraminxSolution(currentPieces, moves);
+        const solveResult = await solveMasterPyraminxAsync(currentPieces);
+        if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+          return;
+        }
+        const moves = solveResult.moves;
+        const solveMs = Math.max(1, solveResult.ms);
+        const verified =
+          solveResult.verified && verifyPyraminxSolution(currentPieces, moves);
 
         if (!verified) {
           pyraminxInitialPiecesRef.current = null;
           setPyraminxSolutionMoves([]);
           setStatus('Error');
-          setErrorMessage('Master Pyraminx solution failed verification');
+          setErrorMessage(
+            solveResult.error ?? 'Master Pyraminx solution failed verification'
+          );
           busyRef.current = false;
           return;
         }
@@ -940,16 +1127,22 @@ export default function App() {
 
         setElapsedMs(0);
         setStatus('Calculating');
-        const t0 = performance.now();
-        const moves = solveGearFromScramble(gearScrambleMovesRef.current);
-        const solveMs = Math.max(1, performance.now() - t0);
-        const verified = verifyGearSolution(currentPieces, moves);
+        const solveResult = await solveGearCubeAsync(currentPieces);
+        if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+          return;
+        }
+        const moves = solveResult.moves;
+        const solveMs = Math.max(1, solveResult.ms);
+        const verified =
+          solveResult.verified && verifyGearSolution(currentPieces, moves);
 
         if (!verified) {
           gearInitialPiecesRef.current = null;
           setGearSolutionMoves([]);
           setStatus('Error');
-          setErrorMessage('Gear Cube solution failed verification');
+          setErrorMessage(
+            solveResult.error ?? 'Gear Cube solution failed verification'
+          );
           busyRef.current = false;
           return;
         }
@@ -968,6 +1161,81 @@ export default function App() {
         setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
 
         await playGearFromIndex(currentPieces, moves, 0, sessionToken);
+        return;
+      }
+
+      if (isGenericPuzzleMode(cubeMode)) {
+        const def = getTwistyPuzzleDefinition(cubeMode);
+        const currentPieces = cloneTwistyPieces(
+          rubikRef.current?.getTwistyPieces() ?? twistyPiecesRef.current
+        );
+        const resumeIdx = twistyCompletedMovesRef.current;
+        if (
+          twistySolutionMoves.length > 0 &&
+          twistyInitialPiecesRef.current !== null &&
+          resumeIdx < twistySolutionMoves.length &&
+          verifyTwistySolution(
+            def,
+            currentPieces,
+            twistySolutionMoves.slice(resumeIdx)
+          )
+        ) {
+          twistyCompletedMovesRef.current = resumeIdx;
+          setPlaybackProgress(
+            createSequencePlaybackProgress(
+              twistySolutionMoves.length,
+              resumeIdx,
+              true
+            )
+          );
+          setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+          await playTwistyFromIndex(
+            cubeMode,
+            currentPieces,
+            twistySolutionMoves,
+            resumeIdx,
+            sessionToken
+          );
+          return;
+        }
+
+        setElapsedMs(0);
+        setStatus('Calculating');
+        const solveResult = await solveTwistyAsync(cubeMode, currentPieces);
+        if (unmountedRef.current || playbackSessionRef.current !== sessionToken) {
+          return;
+        }
+        const moves = solveResult.moves;
+        const solveMs = Math.max(1, solveResult.ms);
+        const verified =
+          solveResult.verified &&
+          verifyTwistySolution(def, currentPieces, moves);
+
+        if (!verified) {
+          twistyInitialPiecesRef.current = null;
+          setTwistySolutionMoves([]);
+          setStatus('Error');
+          setErrorMessage(
+            solveResult.error ?? `${def.label} solution failed verification`
+          );
+          busyRef.current = false;
+          return;
+        }
+
+        twistyInitialPiecesRef.current = cloneTwistyPieces(currentPieces);
+        twistyCompletedMovesRef.current = 0;
+        setTwistySolutionMoves(moves);
+        setSolutionNotation(moves.map((m) => m.notation).join(' '));
+        setSolutionMoveCount(moves.length);
+        setSolutionVerified(true);
+        setSolutionMs(solveMs);
+        setTwistyCurrentMove(moves[0] ?? null);
+        setPlaybackProgress(
+          createSequencePlaybackProgress(moves.length, 0, true)
+        );
+        setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+
+        await playTwistyFromIndex(cubeMode, currentPieces, moves, 0, sessionToken);
         return;
       }
 
@@ -1058,12 +1326,17 @@ export default function App() {
     solutionMoves,
     pyraminxSolutionMoves,
     gearSolutionMoves,
+    twistySolutionMoves,
     clearNavDelay,
     clearSequenceResume,
     solveCubeAsync,
+    solveMasterPyraminxAsync,
+    solveGearCubeAsync,
+    solveTwistyAsync,
     playSolutionFromIndex,
     playPyraminxFromIndex,
     playGearFromIndex,
+    playTwistyFromIndex,
   ]);
 
   const handleSelectMove = useCallback(
@@ -1542,6 +1815,246 @@ export default function App() {
         return;
       }
 
+      if (isGenericPuzzleMode(cubeMode)) {
+        const def = getTwistyPuzzleDefinition(cubeMode);
+        const basePieces = twistyInitialPiecesRef.current;
+        if (!basePieces || twistySolutionMoves.length === 0) return;
+
+        const clampedTarget = Math.max(
+          0,
+          Math.min(targetCompletedCount, twistySolutionMoves.length)
+        );
+        const wasPlaying =
+          status === 'Solving' ||
+          status === 'Paused' ||
+          resumeAfterNavRef.current;
+        const sessionToken = ++playbackSessionRef.current;
+
+        clearNavDelay();
+        clearSequenceResume();
+        pyraminxPlayingRef.current = false;
+        gearPlayingRef.current = false;
+        twistyPlayingRef.current = false;
+        rubikRef.current?.cancel();
+        busyRef.current = false;
+
+        const fromIdx = Math.max(
+          0,
+          Math.min(twistyCompletedMovesRef.current, twistySolutionMoves.length)
+        );
+        let currentPieces = applyTwistyMoves(
+          def,
+          cloneTwistyPieces(basePieces),
+          twistySolutionMoves.slice(0, fromIdx)
+        );
+        rubikRef.current?.setTwistyPieces(cubeMode, currentPieces);
+        twistyPiecesRef.current = currentPieces;
+        setErrorMessage(null);
+
+        const steps = buildTwistyNavigationSteps(
+          def,
+          twistySolutionMoves,
+          fromIdx,
+          clampedTarget
+        );
+
+        if (steps.length === 0) {
+          setNavigatingSegmentIndex(null);
+          resumeAfterNavRef.current = false;
+          setTwistyCurrentMove(twistySolutionMoves[clampedTarget] ?? null);
+          if (
+            clampedTarget === twistySolutionMoves.length &&
+            isTwistySolved(def, currentPieces)
+          ) {
+            setPlaybackProgress(
+              createSequencePlaybackProgress(
+                twistySolutionMoves.length,
+                clampedTarget,
+                false
+              )
+            );
+            setStatus('Solved');
+            return;
+          }
+          if (wasPlaying) {
+            busyRef.current = true;
+            setPlaybackProgress(
+              createSequencePlaybackProgress(
+                twistySolutionMoves.length,
+                clampedTarget,
+                true
+              )
+            );
+            setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+            void playTwistyFromIndex(
+              cubeMode,
+              currentPieces,
+              twistySolutionMoves,
+              clampedTarget,
+              sessionToken
+            );
+            return;
+          }
+          setPlaybackProgress(
+            createSequencePlaybackProgress(
+              twistySolutionMoves.length,
+              clampedTarget,
+              false
+            )
+          );
+          setStatus('Scrambled');
+          return;
+        }
+
+        busyRef.current = true;
+        resumeAfterNavRef.current = wasPlaying;
+        const useDynamicSpeed = speedRef.current > 0;
+        if (wasPlaying) {
+          setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+        }
+
+        let handedOffToPlayback = false;
+        try {
+          for (let idx = 0; idx < steps.length; idx++) {
+            if (
+              unmountedRef.current ||
+              playbackSessionRef.current !== sessionToken
+            ) {
+              return;
+            }
+            const step = steps[idx];
+            setNavigatingSegmentIndex(step.segmentIndex);
+            setTwistyCurrentMove(step.move);
+
+            const inFlightProgress = createSequencePlaybackProgress(
+              twistySolutionMoves.length,
+              twistyCompletedMovesRef.current,
+              true
+            );
+            setPlaybackProgress({
+              ...inFlightProgress,
+              currentMoveIndex: step.segmentIndex,
+            });
+
+            const stepTiming = getNavigationStepTiming(
+              useDynamicSpeed ? speedRef.current : 0,
+              steps.length
+            );
+            const fallbackDur = steps.length > 3 ? 0.14 : 0.3;
+            const nextPieces = await rubikRef.current?.animateTwistyMove(
+              cubeMode,
+              step.move,
+              {
+                duration: stepTiming.dynamicSpeed
+                  ? getTwistyMoveDurationForSpeed(step.move, speedRef.current)
+                  : fallbackDur,
+                dynamicSpeed: stepTiming.dynamicSpeed,
+              }
+            );
+
+            if (
+              !nextPieces ||
+              unmountedRef.current ||
+              playbackSessionRef.current !== sessionToken
+            ) {
+              return;
+            }
+
+            currentPieces = nextPieces;
+            twistyCompletedMovesRef.current = step.completedAfter;
+            twistyPiecesRef.current = nextPieces;
+            setPlaybackProgress(
+              createSequencePlaybackProgress(
+                twistySolutionMoves.length,
+                step.completedAfter,
+                idx < steps.length - 1 || wasPlaying
+              )
+            );
+
+            if (idx < steps.length - 1) {
+              await waitNavDelay(stepTiming.interMoveDelayMs, sessionToken);
+            }
+          }
+
+          if (
+            unmountedRef.current ||
+            playbackSessionRef.current !== sessionToken
+          ) {
+            return;
+          }
+
+          setNavigatingSegmentIndex(null);
+          resumeAfterNavRef.current = false;
+          setTwistyCurrentMove(twistySolutionMoves[clampedTarget] ?? null);
+
+          if (
+            clampedTarget === twistySolutionMoves.length &&
+            isTwistySolved(def, currentPieces)
+          ) {
+            setPlaybackProgress(
+              createSequencePlaybackProgress(
+                twistySolutionMoves.length,
+                clampedTarget,
+                false
+              )
+            );
+            setStatus('Solved');
+            return;
+          }
+
+          if (wasPlaying) {
+            handedOffToPlayback = true;
+            setPlaybackProgress(
+              createSequencePlaybackProgress(
+                twistySolutionMoves.length,
+                clampedTarget,
+                true
+              )
+            );
+            setStatus(speedRef.current === 0 ? 'Paused' : 'Solving');
+            await playTwistyFromIndex(
+              cubeMode,
+              currentPieces,
+              twistySolutionMoves,
+              clampedTarget,
+              sessionToken
+            );
+            return;
+          }
+
+          setPlaybackProgress(
+            createSequencePlaybackProgress(
+              twistySolutionMoves.length,
+              clampedTarget,
+              false
+            )
+          );
+          setStatus('Scrambled');
+        } catch (err) {
+          if (
+            !unmountedRef.current &&
+            playbackSessionRef.current === sessionToken
+          ) {
+            setStatus('Error');
+            setErrorMessage(
+              err instanceof Error
+                ? err.message
+                : 'Failed while animating move navigation'
+            );
+          }
+        } finally {
+          if (
+            playbackSessionRef.current === sessionToken &&
+            !handedOffToPlayback
+          ) {
+            setNavigatingSegmentIndex(null);
+            resumeAfterNavRef.current = false;
+            busyRef.current = false;
+          }
+        }
+        return;
+      }
+
       const baseCubies = solutionInitialCubiesRef.current;
       if (!baseCubies || solutionMoves.length === 0) return;
 
@@ -1728,17 +2241,22 @@ export default function App() {
       solutionMoves,
       pyraminxSolutionMoves,
       gearSolutionMoves,
+      twistySolutionMoves,
       clearNavDelay,
       clearSequenceResume,
       waitNavDelay,
       playSolutionFromIndex,
       playPyraminxFromIndex,
       playGearFromIndex,
+      playTwistyFromIndex,
     ]
   );
 
   const isPyraminxMode = cubeMode === 'master-pyraminx';
   const isGearMode = cubeMode === 'gear-cube';
+  const genericPuzzleDef = isGenericPuzzleMode(cubeMode)
+    ? getTwistyPuzzleDefinition(cubeMode)
+    : null;
   const pyraminxSolutionLabels = useMemo(
     () => pyraminxSolutionMoves.map(pyraminxMoveToNotation),
     [pyraminxSolutionMoves]
@@ -1747,11 +2265,17 @@ export default function App() {
     () => gearSolutionMoves.map(gearMoveToNotation),
     [gearSolutionMoves]
   );
+  const twistySolutionLabels = useMemo(
+    () => twistySolutionMoves.map((m) => m.notation),
+    [twistySolutionMoves]
+  );
   const activeMoveLabels = isPyraminxMode
     ? pyraminxSolutionLabels
     : isGearMode
       ? gearSolutionLabels
-      : undefined;
+      : genericPuzzleDef
+        ? twistySolutionLabels
+        : undefined;
   const activeCurrentMoveLabel = isPyraminxMode
     ? pyraminxCurrentMove
       ? pyraminxMoveToNotation(pyraminxCurrentMove)
@@ -1760,7 +2284,11 @@ export default function App() {
       ? gearCurrentMove
         ? gearMoveToNotation(gearCurrentMove)
         : '—'
-      : undefined;
+      : genericPuzzleDef
+        ? twistyCurrentMove
+          ? twistyCurrentMove.notation
+          : '—'
+        : undefined;
 
   const isRadarActive =
     status === 'Shuffling' ||
@@ -1776,13 +2304,17 @@ export default function App() {
             ? 'TETRA MATRIX RESTORED · ALL 4 FACES VERIFIED SOLVED'
             : isGearMode
               ? 'GEAR MATRIX RESTORED · ALL 6 FACES & GEARS ALIGNED'
-              : 'CUBE MATRIX RESTORED · ALL 6 FACES VERIFIED SOLVED'
+              : genericPuzzleDef
+                ? genericPuzzleDef.solvedStatusLine
+                : 'CUBE MATRIX RESTORED · ALL 6 FACES VERIFIED SOLVED'
           : status === 'Scrambled'
             ? isPyraminxMode
               ? 'SCRAMBLE COMPLETE · READY FOR 4-LAYER SOLVE'
               : isGearMode
                 ? 'SCRAMBLE COMPLETE · READY FOR GEARED SOLVE'
-                : 'SCRAMBLE COMPLETE · READY FOR KOCIEMBA TWO-PHASE SOLVE'
+                : genericPuzzleDef
+                  ? genericPuzzleDef.scrambledStatusLine
+                  : 'SCRAMBLE COMPLETE · READY FOR KOCIEMBA TWO-PHASE SOLVE'
             : status === 'Shuffling'
               ? 'APPLYING RANDOMIZED FACE PERMUTATIONS...'
               : status === 'Error'
@@ -1805,14 +2337,18 @@ export default function App() {
                     ? '4-LAYER TETRA'
                     : isGearMode
                       ? 'GEAR MATRIX'
-                      : '3×3×3 MATRIX'}
+                      : genericPuzzleDef
+                        ? genericPuzzleDef.hudTitleCompact
+                        : '3×3×3 MATRIX'}
                 </span>
                 <span className="hidden sm:inline">
                   {isPyraminxMode
                     ? 'TACTICAL VISUALIZATION // MASTER PYRAMINX 4-LAYER'
                     : isGearMode
                       ? 'TACTICAL VISUALIZATION // INTERLOCKING GEAR CUBE'
-                      : 'TACTICAL VISUALIZATION // 3×3×3 CUBE MATRIX'}
+                      : genericPuzzleDef
+                        ? genericPuzzleDef.hudTitle
+                        : 'TACTICAL VISUALIZATION // 3×3×3 CUBE MATRIX'}
                 </span>
               </span>
               <span className="truncate text-[10px] tracking-[0.18em] text-codec-green/55">
@@ -1835,6 +2371,7 @@ export default function App() {
                   onMoveComplete={handleMoveComplete}
                   onPyraminxMoveComplete={handlePyraminxMoveComplete}
                   onGearMoveComplete={handleGearMoveComplete}
+                  onTwistyMoveComplete={handleTwistyMoveComplete}
                 />
               </div>
             </div>
@@ -1879,7 +2416,11 @@ export default function App() {
         </aside>
       </main>
 
-      <CodecFooter statusLine={footerLine} active={isRadarActive} />
+      <CodecFooter
+        statusLine={footerLine}
+        solverLabel={getFooterSolverLabel(cubeMode)}
+        active={isRadarActive}
+      />
       <ScanlineOverlay />
       <CRTNoiseOverlay />
     </div>

@@ -1,8 +1,14 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three';
 import type { Coord, CubieSticker, Face } from './cube';
 import { FACE_COLORS, FACE_NORMALS, FACE_ROTATIONS } from './cube';
+import type { GenericPuzzleMode } from './puzzles/types';
 
-export type CubeMode = 'rubik' | 'mirror-gold' | 'master-pyraminx' | 'gear-cube';
+export type CubeMode =
+  | 'rubik'
+  | 'mirror-gold'
+  | 'master-pyraminx'
+  | 'gear-cube'
+  | GenericPuzzleMode;
 
 export const DEFAULT_CUBE_MODE: CubeMode = 'rubik';
 

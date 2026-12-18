@@ -1,14 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import gearCubeThumb from '../../assets/gear-cube-thumb.svg';
+import helicopterThumb from '../../assets/helicopter-thumb.svg';
 import masterPyraminxThumb from '../../assets/master-pyraminx-thumb.svg';
+import mastermorphixThumb from '../../assets/mastermorphix-thumb.svg';
 import mirrorCubeGoldThumb from '../../assets/mirror-cube-gold-thumb.svg';
+import pocket2x2Thumb from '../../assets/pocket-2x2-thumb.svg';
+import rubik4x4Thumb from '../../assets/rubik-4x4-thumb.svg';
+import rubik5x5Thumb from '../../assets/rubik-5x5-thumb.svg';
 import rubikCubeThumb from '../../assets/rubiks-cube-thumb.svg';
+import skewbThumb from '../../assets/skewb-thumb.svg';
 import {
   getMirrorColorOption,
   MIRROR_CUBE_COLORS,
   type CubeMode,
   type MirrorColorId,
 } from '../../lib/mirrorCube';
+import {
+  getTwistyPuzzleDefinition,
+  isGenericPuzzleMode,
+} from '../../lib/puzzles/registry';
 import { TacticalPanel } from './primitives';
 
 interface CubeSelectorProps {
@@ -28,6 +38,9 @@ export function CubeSelector({
   const isMirrorActive = cubeMode === 'mirror-gold';
   const isPyraminxActive = cubeMode === 'master-pyraminx';
   const isGearActive = cubeMode === 'gear-cube';
+  const genericDef = isGenericPuzzleMode(cubeMode)
+    ? getTwistyPuzzleDefinition(cubeMode)
+    : null;
 
   const [isColorMenuOpen, setIsColorMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -68,7 +81,9 @@ export function CubeSelector({
       ? '4-LAYER // TETRA'
       : isGearActive
         ? 'INTERLOCK // GEAR'
-        : 'STD // 6-COLOR';
+        : genericDef
+          ? genericDef.panelMeta
+          : 'STD // 6-COLOR';
 
   const cubeOptions: Array<{
     mode: CubeMode;
@@ -112,12 +127,60 @@ export function CubeSelector({
       imageAlt: 'Interlocking Geared 3x3x3 Cube',
       testId: 'cube-selector-gear-cube',
     },
+    {
+      mode: 'pocket-2x2',
+      label: '2X2 POCKET CUBE',
+      tag: '2×2×2 POCKET',
+      imageSrc: pocket2x2Thumb,
+      imageAlt: '2x2x2 Pocket Cube twisty puzzle',
+      testId: 'cube-selector-pocket-2x2',
+    },
+    {
+      mode: 'rubik-4x4',
+      label: "4X4 RUBIK'S CUBE",
+      tag: '4×4×4 REV',
+      imageSrc: rubik4x4Thumb,
+      imageAlt: "4x4x4 Rubik's Revenge Cube",
+      testId: 'cube-selector-rubik-4x4',
+    },
+    {
+      mode: 'rubik-5x5',
+      label: "5X5 RUBIK'S CUBE",
+      tag: '5×5×5 PROF',
+      imageSrc: rubik5x5Thumb,
+      imageAlt: "5x5x5 Professor's Rubik's Cube",
+      testId: 'cube-selector-rubik-5x5',
+    },
+    {
+      mode: 'mastermorphix',
+      label: 'MASTERMORPHIX',
+      tag: '3×3 MORPH',
+      imageSrc: mastermorphixThumb,
+      imageAlt: 'Pillowed 4-color Mastermorphix tetrahedral shape mod',
+      testId: 'cube-selector-mastermorphix',
+    },
+    {
+      mode: 'skewb',
+      label: 'SKEWB',
+      tag: 'CORNER-AXIS',
+      imageSrc: skewbThumb,
+      imageAlt: 'Diagonal corner-axis Skewb puzzle',
+      testId: 'cube-selector-skewb',
+    },
+    {
+      mode: 'helicopter',
+      label: 'HELICOPTER CUBE',
+      tag: 'EDGE-AXIS',
+      imageSrc: helicopterThumb,
+      imageAlt: 'Edge-turning Helicopter Cube puzzle',
+      testId: 'cube-selector-helicopter',
+    },
   ];
 
   return (
     <TacticalPanel title="CUBE SELECTOR" meta={panelMeta} className={menuOpen ? 'z-30' : ''}>
       <div
-        className="grid grid-cols-2 gap-2"
+        className="grid max-h-[268px] grid-cols-2 gap-1.5 overflow-y-auto pr-1"
         role="group"
         aria-label="Select 3D puzzle model"
       >
@@ -139,7 +202,7 @@ export function CubeSelector({
                   : 'border-codec-green/30 bg-black/70 text-codec-green/75 hover:border-codec-green/80 hover:bg-codec-green/10 hover:text-codec-bright'
               }`}
             >
-              <div className="flex w-full items-center justify-between gap-1 text-[8px] tracking-[0.14em] uppercase">
+              <div className="flex w-full items-center justify-between gap-1 text-[8px] tracking-[0.12em] uppercase">
                 <span className="truncate opacity-65">{opt.tag}</span>
                 {isSelected ? (
                   <span className="inline-flex shrink-0 items-center gap-1 font-bold text-codec-bright phosphor">
@@ -154,7 +217,7 @@ export function CubeSelector({
               </div>
 
               <div
-                className="mt-1 flex h-[50px] w-full items-center justify-center border border-codec-green/20 bg-black/75 sm:h-[56px]"
+                className="mt-1 flex h-[42px] w-full items-center justify-center border border-codec-green/20 bg-black/75 sm:h-[46px]"
                 style={{
                   backgroundImage:
                     'linear-gradient(rgba(51,255,119,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(51,255,119,0.06) 1px, transparent 1px)',
@@ -165,12 +228,12 @@ export function CubeSelector({
                   src={opt.imageSrc}
                   alt={opt.imageAlt}
                   draggable={false}
-                  className="h-[44px] w-[44px] object-contain transition-transform duration-150 group-hover:scale-105 sm:h-[50px] sm:w-[50px]"
+                  className="h-[38px] w-[38px] object-contain transition-transform duration-150 group-hover:scale-105 sm:h-[42px] sm:w-[42px]"
                 />
               </div>
 
               <span
-                className={`mt-1 text-[9px] sm:text-[10px] font-bold tracking-[0.1em] uppercase leading-tight ${
+                className={`mt-1 w-full truncate text-[9px] font-bold tracking-[0.08em] uppercase leading-tight ${
                   isSelected ? 'text-codec-bright phosphor' : ''
                 }`}
               >

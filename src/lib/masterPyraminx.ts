@@ -544,13 +544,6 @@ export function simplifyPyraminxMoves(
   }));
 }
 
-export function solvePyraminxFromScramble(
-  scrambleMoves: readonly PyraminxMove[]
-): PyraminxMove[] {
-  const reversed = [...scrambleMoves].reverse().map(invertPyraminxMove);
-  return simplifyPyraminxMoves(reversed);
-}
-
 export function verifyPyraminxSolution(
   initialPieces: readonly PyraminxPieceState[],
   moves: readonly PyraminxMove[]
